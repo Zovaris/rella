@@ -10,7 +10,7 @@ A small Go tool that cleans Go, Rust, Node, Homebrew and pnpm caches on a schedu
 [![Release](https://img.shields.io/github/v/release/Zovaris/rella?style=flat-square)](https://github.com/Zovaris/rella/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-[Install](#install) · [Quick start](#quick-start) · [Presets](#presets) · [Commands](#commands) · [Configuration](#configuration) · [Development](#development)
+[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Configuration](#configuration) · [Development](#development)
 
 </div>
 
@@ -38,12 +38,12 @@ rella keeps the safe rules in one place: only idle projects, only restorable `no
 |---|---|
 | **Install script** (macOS, Linux) | `curl -fsSL https://raw.githubusercontent.com/Zovaris/rella/main/install.sh \| sh` |
 | **Released binary** | `rella-{macos,linux}-{x64,arm64}` from the [latest release](https://github.com/Zovaris/rella/releases/latest) |
-| **From source** | `go build -o ~/.local/bin/rella ./cmd/rella`, with Go 1.25.8+ |
+| **From source** | `go build -o ~/.local/bin/rella ./cmd/rella`, with Go 1.26+ |
 
 The script downloads the binary for your OS and architecture, verifies it against `SHA256SUMS`, clears the macOS quarantine flag and installs it to `~/.local/bin`. Set `INSTALL_DIR` to change the destination or `RELLA_VERSION=v0.1.0` to pin a version.
 
 > [!NOTE]
-> Scheduling is macOS-only. On Linux the cleanup commands work, but `rella install` has no launchd agent to write.
+> Scheduling uses each platform's native scheduler: launchd on macOS, a systemd user timer on Linux, and Task Scheduler on Windows. Run `rella install` on the machine you want to schedule.
 
 ## Quick start
 
@@ -62,11 +62,22 @@ rella configure --schedule custom --every 6
 
 Non-interactive configuration writes the same TOML file and skips the form.
 
+## Scheduling
+
+| Platform | What `rella install` writes |
+|---|---|
+| macOS | `~/Library/LaunchAgents/dev.bryan.rella.plist` (launchd) |
+| Linux | `~/.config/systemd/user/rella.service` and `rella.timer` (systemd user) |
+| Windows | A scheduled task named `rella` (Task Scheduler) |
+
+`daily`, `weekly`, `monthly` and `custom` (every N hours) map to the native trigger on each platform. `rella uninstall` removes the job; `rella status` reports which scheduler is installed.
+
 ## Presets
 
 | Preset | Tasks |
 |---|---|
 | `all` | Go, Rust, Node, Homebrew, pnpm |
+| `go-rust` | Go build cache and Rust cache |
 | `rust` | Rust cache only |
 | `go` | Go build cache only |
 | `quick` | Go, Homebrew, pnpm |
