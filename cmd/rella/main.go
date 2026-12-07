@@ -13,6 +13,7 @@ import (
 	"rella/internal/state"
 	"rella/internal/tasks"
 	"rella/internal/ui"
+	"rella/internal/update"
 	"rella/internal/version"
 )
 
@@ -35,6 +36,8 @@ func main() {
 		code = statusCmd(os.Args[2:])
 	case "version":
 		fmt.Println(version.Version)
+	case "update":
+		code = updateCmd(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -53,6 +56,7 @@ Usage:
   rella status                  last run and agent installation
   rella install                 write and load the launchd agent
   rella uninstall               remove the launchd agent
+  rella update [--check]         update the binary from the latest release
   rella version                 print the version
 
 Run 'rella <command> -h' for flags.`)
@@ -255,6 +259,34 @@ func uninstallCmd(args []string) int {
 		return 1
 	}
 	fmt.Println("Schedule removed")
+	return 0
+}
+
+func updateCmd(args []string) int {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	check := fs.Bool("check", false, "only report the latest version")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	latest, found, err := update.Check(version.Version)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	if *check {
+		fmt.Printf("Current: %s | Latest: %s\n", version.Version, latest)
+		return 0
+	}
+	if !found {
+		fmt.Printf("Already up to date: %s\n", latest)
+		return 0
+	}
+	installed, err := update.Apply(version.Version)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Printf("Updated to %s\n", installed)
 	return 0
 }
 

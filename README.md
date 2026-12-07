@@ -93,7 +93,8 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 | `rella run [--apply\|--dry-run]` | Run cleanup; the config decides whether files are deleted |
 | `rella status` | Last run and agent installation |
 | `rella install [--kickstart]` | Write and load the launchd agent |
-| `rella uninstall` | Remove the launchd agent |
+| `rella uninstall` | Remove the scheduled job |
+| `rella update [--check]` | Update the binary from the latest GitHub release |
 | `rella version` | Print the version |
 
 Run `rella <command> -h` for the flags.
