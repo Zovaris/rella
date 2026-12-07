@@ -9,6 +9,19 @@ import (
 	"rella/internal/config"
 )
 
+func TestIsPaused(t *testing.T) {
+	for _, state := range []string{"disabled", "masked", "masked-runtime"} {
+		if !isPaused(state) {
+			t.Errorf("isPaused(%q) = false", state)
+		}
+	}
+	for _, state := range []string{"enabled", "static", "generated", ""} {
+		if isPaused(state) {
+			t.Errorf("isPaused(%q) = true", state)
+		}
+	}
+}
+
 func TestTimerTrigger(t *testing.T) {
 	cases := []struct {
 		kind string

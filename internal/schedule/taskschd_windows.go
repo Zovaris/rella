@@ -4,6 +4,7 @@ package schedule
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -69,7 +70,48 @@ func (windowsScheduler) Installed() bool {
 }
 
 func (windowsScheduler) Inspect() (JobInfo, error) {
-	return JobInfo{Loaded: windowsScheduler{}.Installed()}, nil
+	if !Current().Installed() {
+		return JobInfo{}, os.ErrNotExist
+	}
+	return JobInfo{Label: taskName, Loaded: true, Paused: Current().Paused()}, nil
+}
+
+func taskState() string {
+	out, _ := schtasks("/Query", "/TN", taskName, "/FO", "LIST", "/V")
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Status:") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "Status:"))
+		}
+	}
+	return ""
+}
+
+func (windowsScheduler) List() ([]JobInfo, error) {
+	if !Current().Installed() {
+		return nil, nil
+	}
+	return []JobInfo{{Label: taskName, Loaded: true, Paused: Current().Paused()}}, nil
+}
+
+func (windowsScheduler) Pause() error {
+	out, err := schtasks("/Change", "/TN", taskName, "/DISABLE")
+	if err != nil {
+		return fmt.Errorf("schtasks disable: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (windowsScheduler) Resume() error {
+	out, err := schtasks("/Change", "/TN", taskName, "/ENABLE")
+	if err != nil {
+		return fmt.Errorf("schtasks enable: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (windowsScheduler) Paused() bool {
+	return strings.Contains(taskState(), "Disabled")
 }
 
 func (windowsScheduler) Describe() string { return "Windows Task Scheduler" }

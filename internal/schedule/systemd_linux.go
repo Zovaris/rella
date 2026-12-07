@@ -41,6 +41,33 @@ func systemd(args ...string) error {
 	return nil
 }
 
+func systemdOutput(args ...string) string {
+	out, _ := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
+	return strings.TrimSpace(string(out))
+}
+
+func isPaused(state string) bool {
+	switch state {
+	case "disabled", "masked", "masked-runtime":
+		return true
+	}
+	return false
+}
+
+func inspectUnit(name string) JobInfo {
+	info := JobInfo{Label: name}
+	b, err := os.ReadFile(filepath.Join(systemdDir(), name+".service"))
+	if err == nil {
+		if m := regexp.MustCompile(`(?m)^ExecStart="([^"]+)" run --config "([^"]+)"`).FindSubmatch(b); m != nil {
+			info.Binary = strings.ReplaceAll(string(m[1]), "%%", "%")
+			info.ConfigPath = strings.ReplaceAll(string(m[2]), "%%", "%")
+		}
+	}
+	info.Loaded = systemdOutput("is-active", name+".timer") == "active"
+	info.Paused = isPaused(systemdOutput("is-enabled", name+".timer"))
+	return info
+}
+
 func timerTrigger(s config.Schedule) (string, error) {
 	clock := fmt.Sprintf("%02d:%02d:00", s.Hour, s.Minute)
 	switch s.Kind {
@@ -123,18 +150,35 @@ func (linuxScheduler) Installed() bool {
 }
 
 func (linuxScheduler) Inspect() (JobInfo, error) {
-	info := JobInfo{}
-	b, err := os.ReadFile(filepath.Join(systemdDir(), "rella.service"))
+	if !Current().Installed() {
+		return JobInfo{}, os.ErrNotExist
+	}
+	return inspectUnit("rella"), nil
+}
+
+func (linuxScheduler) List() ([]JobInfo, error) {
+	paths, err := filepath.Glob(filepath.Join(systemdDir(), "rella*.timer"))
 	if err != nil {
-		return info, err
+		return nil, err
 	}
-	if m := regexp.MustCompile(`(?m)^ExecStart="([^"]+)" run --config "([^"]+)"`).FindSubmatch(b); m != nil {
-		info.Binary = strings.ReplaceAll(string(m[1]), "%%", "%")
-		info.ConfigPath = strings.ReplaceAll(string(m[2]), "%%", "%")
+	jobs := make([]JobInfo, 0, len(paths))
+	for _, path := range paths {
+		name := strings.TrimSuffix(filepath.Base(path), ".timer")
+		jobs = append(jobs, inspectUnit(name))
 	}
-	out, err := exec.Command("systemctl", "--user", "is-active", "rella.timer").CombinedOutput()
-	info.Loaded = err == nil && strings.TrimSpace(string(out)) == "active"
-	return info, nil
+	return jobs, nil
+}
+
+func (linuxScheduler) Pause() error {
+	return systemd("disable", "--now", "rella.timer")
+}
+
+func (linuxScheduler) Resume() error {
+	return systemd("enable", "--now", "rella.timer")
+}
+
+func (linuxScheduler) Paused() bool {
+	return isPaused(systemdOutput("is-enabled", "rella.timer"))
 }
 
 func (linuxScheduler) Describe() string { return "systemd user timer" }
