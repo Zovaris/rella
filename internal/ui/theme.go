@@ -6,34 +6,36 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// rellaTheme keeps the form quiet: neutral text, one muted amber accent, no rainbow.
+// rellaTheme keeps the form quiet: pine for structure, rose for emphasis.
 func rellaTheme() huh.Theme {
 	return huh.ThemeFunc(func(bool) *huh.Styles {
 		t := huh.ThemeBase(false)
-		accent := lipgloss.Color("#C8A165")
-		text := lipgloss.Color("#D6D3CE")
-		muted := lipgloss.Color("#7D7A75")
+		// Pine for structure, dusty rose for emphasis, neutral text everywhere else.
+		pine := lipgloss.Color("#6F9E8E")
+		rose := lipgloss.Color("#D6A0A8")
+		text := lipgloss.Color("#E6E1DA")
+		muted := lipgloss.Color("#8A857E")
 
 		t.FieldSeparator = lipgloss.NewStyle().SetString("\n")
 		t.Group.Base = lipgloss.NewStyle()
 
 		for _, s := range []*huh.FieldStyles{&t.Focused, &t.Blurred} {
-			s.Title = lipgloss.NewStyle().Foreground(text).Bold(true)
+			s.Title = lipgloss.NewStyle().Foreground(rose).Bold(true)
 			s.Description = lipgloss.NewStyle().Foreground(muted)
 			s.Option = lipgloss.NewStyle().Foreground(text)
-			s.ErrorIndicator = lipgloss.NewStyle().Foreground(accent).SetString(" *")
-			s.ErrorMessage = lipgloss.NewStyle().Foreground(accent)
-			s.SelectSelector = lipgloss.NewStyle().Foreground(accent).SetString("› ")
-			s.MultiSelectSelector = lipgloss.NewStyle().Foreground(accent).SetString("› ")
-			s.SelectedPrefix = lipgloss.NewStyle().Foreground(accent).SetString("[x] ")
+			s.ErrorIndicator = lipgloss.NewStyle().Foreground(rose).SetString(" *")
+			s.ErrorMessage = lipgloss.NewStyle().Foreground(rose)
+			s.SelectSelector = lipgloss.NewStyle().Foreground(pine).SetString("› ")
+			s.MultiSelectSelector = lipgloss.NewStyle().Foreground(pine).SetString("› ")
+			s.SelectedPrefix = lipgloss.NewStyle().Foreground(rose).SetString("[x] ")
 			s.UnselectedPrefix = lipgloss.NewStyle().Foreground(muted).SetString("[ ] ")
-			s.TextInput.Prompt = lipgloss.NewStyle().Foreground(accent).SetString("› ")
+			s.TextInput.Prompt = lipgloss.NewStyle().Foreground(pine).SetString("› ")
 			s.TextInput.Placeholder = lipgloss.NewStyle().Foreground(muted)
 			s.TextInput.Text = lipgloss.NewStyle().Foreground(text)
-			s.TextInput.Cursor = lipgloss.NewStyle().Foreground(accent)
+			s.TextInput.Cursor = lipgloss.NewStyle().Foreground(pine)
 			s.TextInput.CursorText = lipgloss.NewStyle().Foreground(text)
-			s.NoteTitle = lipgloss.NewStyle().Foreground(text).Bold(true)
-			s.Next = lipgloss.NewStyle().Foreground(muted)
+			s.NoteTitle = lipgloss.NewStyle().Foreground(rose).Bold(true)
+			s.Next = lipgloss.NewStyle().Foreground(pine)
 			s.FocusedButton = lipgloss.NewStyle().Padding(0, 2).Foreground(muted)
 			s.BlurredButton = lipgloss.NewStyle().Padding(0, 2).Foreground(muted)
 		}
@@ -41,7 +43,7 @@ func rellaTheme() huh.Theme {
 			PaddingLeft(1).
 			BorderStyle(lipgloss.NormalBorder()).
 			BorderLeft(true).
-			BorderForeground(accent)
+			BorderForeground(pine)
 		t.Blurred.Base = lipgloss.NewStyle().PaddingLeft(2)
 		t.Help.ShortKey = lipgloss.NewStyle().Foreground(muted)
 		t.Help.ShortDesc = lipgloss.NewStyle().Foreground(muted)
