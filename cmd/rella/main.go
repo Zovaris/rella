@@ -29,6 +29,8 @@ func main() {
 		code = runCmd(os.Args[2:])
 	case "configure":
 		code = configureCmd(os.Args[2:])
+	case "edit":
+		code = editCmd(os.Args[2:])
 	case "install":
 		code = installCmd(os.Args[2:])
 	case "uninstall":
@@ -43,6 +45,10 @@ func main() {
 		code = pauseCmd(os.Args[2:])
 	case "resume":
 		code = resumeCmd(os.Args[2:])
+	case "history":
+		code = historyCmd(os.Args[2:])
+	case "logs":
+		code = logsCmd(os.Args[2:])
 	case "version":
 		fmt.Println(version.Version)
 	case "update":
@@ -61,16 +67,22 @@ func usage() {
 
 Usage:
   rella configure              interactive form: preset, tasks, schedule
-  rella run [--apply]           run cleanup; config decides dry-run by default
-  rella status                  schedule summary and last run
-  rella doctor                  check config, scheduler, binary and tools
-  rella jobs                    list scheduled jobs and their state
-  rella pause                   disable the job without deleting it
-  rella resume                  re-enable a paused job
-  rella install                 write and load the scheduled job
-  rella uninstall               remove the scheduled job
-  rella update [--check]         update the binary from the latest release
-  rella version                 print the version
+  rella edit [flags]           edit a job and reinstall it in one step
+  rella run [--apply] [--job]  run cleanup; config decides dry-run by default
+  rella status [--json]        schedule summary and last run
+  rella doctor [--fix]         check config, scheduler, binary and tools
+  rella jobs                   list scheduled jobs and their state
+  rella jobs add <name>        add a named job
+  rella jobs edit <name>       edit a named job
+  rella jobs rm <name>         remove a named job
+  rella pause [--job]          disable a job without deleting it
+  rella resume [--job]         re-enable a paused job
+  rella install [--job]        write and load the scheduled job(s)
+  rella uninstall [--job]      remove scheduled job(s)
+  rella history [--json]       recent runs and their results
+  rella logs [--job] [-n N]    tail the last scheduled run logs
+  rella update [--check]       update the binary from the latest release
+  rella version                print the version
 
 Run 'rella <command> -h' for flags.`)
 }
@@ -78,6 +90,7 @@ Run 'rella <command> -h' for flags.`)
 func runCmd(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
+	jobName := fs.String("job", "", "job to run")
 	apply := fs.Bool("apply", false, "override dry_run and delete")
 	dryRun := fs.Bool("dry-run", false, "override dry_run and only report")
 	trigger := fs.String("trigger", "manual", "who started the run")
@@ -88,6 +101,11 @@ func runCmd(args []string) int {
 	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
+	}
+	job, ok := cfg.JobByName(*jobName)
+	if !ok {
+		fmt.Printf("rella: unknown job %q\n", *jobName)
+		return 2
 	}
 	doApply := !cfg.DryRun
 	if *apply {
@@ -104,12 +122,13 @@ func runCmd(args []string) int {
 	}
 	defer unlock()
 
-	selected := selectedMap(cfg.Tasks)
+	selected := selectedMap(job.Tasks)
 	rec := state.Run{
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 		Status:    "running",
 		DryRun:    !doApply,
 		Trigger:   *trigger,
+		Job:       job.Name,
 		Tasks:     tasks.SelectedIDs(selected),
 		PID:       os.Getpid(),
 	}
@@ -138,7 +157,10 @@ func runCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Printf("Status: %s | freed %s | errors %d\n", rec.Status, tasks.Human(rep.FreedBytes), len(rep.Errors))
+	if err := state.AppendHistory(rec, 50); err != nil {
+		fmt.Println("rella: could not record history:", err)
+	}
+	fmt.Printf("Job: %s | Status: %s | freed %s | errors %d\n", job.Name, rec.Status, tasks.Human(rep.FreedBytes), len(rep.Errors))
 	if len(rep.Errors) > 0 {
 		return 1
 	}
@@ -148,7 +170,8 @@ func runCmd(args []string) int {
 func configureCmd(args []string) int {
 	fs := flag.NewFlagSet("configure", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
-	preset := fs.String("preset", "", "preset name: all, rust, go, quick, node")
+	jobName := fs.String("job", "", "job to configure")
+	preset := fs.String("preset", "", "preset name: all, go-rust, rust, go, quick, node")
 	kind := fs.String("schedule", "", "daily, weekly, monthly, custom")
 	hour := fs.Int("hour", -1, "0-23")
 	minute := fs.Int("minute", -1, "0-59")
@@ -168,63 +191,232 @@ func configureCmd(args []string) int {
 		return 1
 	}
 	if *preset == "" && *kind == "" {
-		if err := ui.Configure(*cfgPath, cfg); err != nil {
+		if err := ui.Configure(*cfgPath, cfg, *jobName); err != nil {
 			fmt.Println("rella:", err)
 			return 1
 		}
 		return 0
 	}
 
-	next := cfg
+	job, ok := cfg.JobByName(*jobName)
+	if !ok {
+		fmt.Printf("rella: unknown job %q\n", *jobName)
+		return 2
+	}
 	if *preset != "" {
 		p, ok := tasks.PresetByName(*preset)
 		if !ok {
 			fmt.Printf("rella: unknown preset %q\n", *preset)
 			return 2
 		}
-		next.Tasks = p.Tasks
+		job.Tasks = p.Tasks
 	}
 	if *kind != "" {
-		next.Schedule.Kind = *kind
+		job.Schedule.Kind = *kind
 	}
 	if *hour >= 0 {
-		next.Schedule.Hour = *hour
+		job.Schedule.Hour = *hour
 	}
 	if *minute >= 0 {
-		next.Schedule.Minute = *minute
+		job.Schedule.Minute = *minute
 	}
 	if *weekday >= 0 {
-		next.Schedule.Weekday = *weekday
+		job.Schedule.Weekday = *weekday
 	}
 	if *day >= 0 {
-		next.Schedule.Day = *day
+		job.Schedule.Day = *day
 	}
 	if *every >= 0 {
-		next.Schedule.IntervalHours = *every
+		job.Schedule.IntervalHours = *every
 	}
 	if *root != "" {
-		next.Root = *root
+		cfg.Root = *root
 	}
 	if *older >= 0 {
-		next.OlderThanDays = *older
+		cfg.OlderThanDays = *older
 	}
 	if *apply {
-		next.DryRun = false
+		cfg.DryRun = false
 	}
 	if *dryRun {
-		next.DryRun = true
+		cfg.DryRun = true
 	}
-	if err := config.Save(*cfgPath, next); err != nil {
+	cfg.UpsertJob(job)
+	if err := config.Save(*cfgPath, cfg); err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Printf("Saved %s\n", *cfgPath)
+	fmt.Printf("Saved %s (job %s); run 'rella install' to apply\n", *cfgPath, job.Name)
 	return 0
+}
+
+func editCmd(args []string) int {
+	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	jobName := fs.String("job", "", "job to edit")
+	newName := fs.String("name", "", "rename the job")
+	preset := fs.String("preset", "", "preset name: all, go-rust, rust, go, quick, node")
+	taskList := fs.String("tasks", "", "comma-separated task ids")
+	kind := fs.String("schedule", "", "daily, weekly, monthly, custom")
+	hour := fs.Int("hour", -1, "0-23")
+	minute := fs.Int("minute", -1, "0-59")
+	weekday := fs.Int("weekday", -1, "0=Sun ... 6=Sat")
+	day := fs.Int("day", -1, "1-31")
+	every := fs.Int("every", -1, "interval in hours for custom")
+	root := fs.String("root", "", "projects root")
+	older := fs.Int("older-than", -1, "idle threshold in days")
+	apply := fs.Bool("apply", false, "set dry_run = false")
+	dryRun := fs.Bool("dry-run", false, "set dry_run = true")
+	noInstall := fs.Bool("no-install", false, "save config without reinstalling")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	changes := 0
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "config" {
+			changes++
+		}
+	})
+	if changes == 0 {
+		fmt.Println("rella: edit needs at least one change; see 'rella edit -h'")
+		return 2
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	job, ok := cfg.JobByName(*jobName)
+	if !ok {
+		fmt.Printf("rella: unknown job %q\n", *jobName)
+		return 2
+	}
+	oldName := job.Name
+
+	if *preset != "" {
+		p, ok := tasks.PresetByName(*preset)
+		if !ok {
+			fmt.Printf("rella: unknown preset %q\n", *preset)
+			return 2
+		}
+		job.Tasks = p.Tasks
+	}
+	if *taskList != "" {
+		ids := []string{}
+		for _, id := range strings.Split(*taskList, ",") {
+			id = strings.TrimSpace(id)
+			if id != "" {
+				ids = append(ids, id)
+			}
+		}
+		job.Tasks = ids
+	}
+	if *kind != "" {
+		job.Schedule.Kind = *kind
+	}
+	if *hour >= 0 {
+		job.Schedule.Hour = *hour
+	}
+	if *minute >= 0 {
+		job.Schedule.Minute = *minute
+	}
+	if *weekday >= 0 {
+		job.Schedule.Weekday = *weekday
+	}
+	if *day >= 0 {
+		job.Schedule.Day = *day
+	}
+	if *every >= 0 {
+		job.Schedule.IntervalHours = *every
+	}
+	if *newName != "" {
+		job.Name = *newName
+	}
+	if *root != "" {
+		cfg.Root = *root
+	}
+	if *older >= 0 {
+		cfg.OlderThanDays = *older
+	}
+	if *apply {
+		cfg.DryRun = false
+	}
+	if *dryRun {
+		cfg.DryRun = true
+	}
+	if job.Name != oldName {
+		if _, exists := cfg.JobByName(job.Name); exists {
+			fmt.Printf("rella: job %q already exists\n", job.Name)
+			return 2
+		}
+		cfg.RemoveJob(oldName)
+		_ = schedule.Current().Uninstall(schedule.LabelFor(oldName))
+	}
+	cfg.UpsertJob(job)
+	if err := config.Save(*cfgPath, cfg); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Printf("Saved %s (job %s)\n", *cfgPath, job.Name)
+
+	if !*noInstall {
+		binary, err := executablePath()
+		if err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		absCfg, err := filepath.Abs(*cfgPath)
+		if err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		if err := installJobs(cfg.Jobs, binary, absCfg); err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		fmt.Printf("Reinstalled %d job(s) with %s\n", len(cfg.Jobs), schedule.Current().Describe())
+	}
+	return 0
+}
+
+func jobsFor(cfg config.Config, name string) ([]config.Job, error) {
+	if name == "" {
+		return cfg.Jobs, nil
+	}
+	job, ok := cfg.JobByName(name)
+	if !ok {
+		return nil, fmt.Errorf("unknown job %q", name)
+	}
+	return []config.Job{job}, nil
+}
+
+func executablePath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(exe); err != nil {
+		return "", err
+	}
+	return exe, nil
+}
+
+func installJobs(jobs []config.Job, binary, cfgPath string) error {
+	sched := schedule.Current()
+	for _, job := range jobs {
+		if err := sched.Install(schedule.NewSpec(job, binary, cfgPath)); err != nil {
+			return fmt.Errorf("install job %s: %w", job.Name, err)
+		}
+	}
+	return nil
 }
 
 func installCmd(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
+	jobName := fs.String("job", "", "job to install")
 	kickstart := fs.Bool("kickstart", false, "run once right after installing")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -234,8 +426,15 @@ func installCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	home, _ := os.UserHomeDir()
-	binary := installedBinary(home)
+	jobs, err := jobsFor(cfg, *jobName)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 2
+	}
+	binary, err := executablePath()
+	if err != nil || binary == "" {
+		binary = installedBinary(homeDir())
+	}
 	if _, err := os.Stat(binary); err != nil {
 		fmt.Println("rella: install the binary first (brew install sthbryan/tap/rella or scripts/install.sh)")
 		return 1
@@ -245,33 +444,113 @@ func installCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	sched := schedule.Current()
-	if err := sched.Install(cfg, binary, absCfg); err != nil {
+	if err := installJobs(jobs, binary, absCfg); err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Printf("Scheduled with %s\n", sched.Describe())
-	fmt.Printf("Schedule: %s | dry_run: %t | tasks: %v\n", cfg.Schedule.Kind, cfg.DryRun, cfg.Tasks)
-	if *kickstart {
-		if err := sched.Kickstart(); err != nil {
-			fmt.Println("rella:", err)
-			return 1
+	sched := schedule.Current()
+	fmt.Printf("Scheduled %d job(s) with %s\n", len(jobs), sched.Describe())
+	for _, job := range jobs {
+		fmt.Printf("  %s: %s | tasks: %v | dry_run: %t\n", schedule.LabelFor(job.Name), schedule.Describe(job.Schedule), job.Tasks, cfg.DryRun)
+	}
+	if *kickstart && len(jobs) > 0 {
+		for _, job := range jobs {
+			if err := sched.Kickstart(schedule.LabelFor(job.Name)); err != nil {
+				fmt.Println("rella:", err)
+				return 1
+			}
 		}
-		fmt.Println("Test run started; check 'rella status'")
+		fmt.Println("Test runs started; check 'rella status' and 'rella jobs'")
 	}
 	return 0
 }
 
 func uninstallCmd(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	jobName := fs.String("job", "", "job to remove")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := schedule.Current().Uninstall(); err != nil {
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Println("Schedule removed")
+	jobs, err := jobsFor(cfg, *jobName)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 2
+	}
+	labels := []string{}
+	for _, job := range jobs {
+		labels = append(labels, schedule.LabelFor(job.Name))
+	}
+	if *jobName != "" && !cfgHasJob(cfg, *jobName) {
+		labels = []string{schedule.LabelFor(*jobName)}
+	}
+	sched := schedule.Current()
+	for _, label := range uniqueLabels(labels) {
+		if err := sched.Uninstall(label); err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+	}
+	fmt.Printf("Removed %d job(s)\n", len(uniqueLabels(labels)))
+	return 0
+}
+
+func cfgHasJob(cfg config.Config, name string) bool {
+	_, ok := cfg.JobByName(name)
+	return ok
+}
+
+func uniqueLabels(labels []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, label := range labels {
+		if !seen[label] {
+			seen[label] = true
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
+func pauseCmd(args []string) int {
+	return toggleJobs("pause", args, func(label string) error { return schedule.Current().Pause(label) }, "Job paused; run 'rella resume' to re-enable it")
+}
+
+func resumeCmd(args []string) int {
+	return toggleJobs("resume", args, func(label string) error { return schedule.Current().Resume(label) }, "Job resumed")
+}
+
+func toggleJobs(command string, args []string, action func(string) error, message string) int {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	jobName := fs.String("job", "", "job to target")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	jobs, err := jobsFor(cfg, *jobName)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 2
+	}
+	count := 0
+	for _, job := range jobs {
+		if err := action(schedule.LabelFor(job.Name)); err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		count++
+	}
+	fmt.Printf("%s (%d job(s))\n", message, count)
 	return 0
 }
 
@@ -313,55 +592,206 @@ func updateCmd(args []string) int {
 func statusCmd(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
+	jobName := fs.String("job", "", "job to show")
+	asJSON := fs.Bool("json", false, "machine-readable output")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	ui.Status(*cfgPath)
-	return 0
+	return ui.Status(*cfgPath, *jobName, *asJSON)
 }
 
 func doctorCmd(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
+	fix := fs.Bool("fix", false, "reinstall jobs with a stale binary or config")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	return ui.Doctor(*cfgPath)
+	return ui.Doctor(*cfgPath, *fix)
 }
 
 func jobsCmd(args []string) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "add":
+			return jobsAddCmd(args[1:])
+		case "edit":
+			rest := args[1:]
+			if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+				rest = append([]string{"--job", rest[0]}, rest[1:]...)
+			}
+			return editCmd(rest)
+		case "rm":
+			return jobsRmCmd(args[1:])
+		}
+	}
 	fs := flag.NewFlagSet("jobs", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
+	asJSON := fs.Bool("json", false, "machine-readable output")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	return ui.Jobs(*cfgPath)
+	return ui.Jobs(*cfgPath, *asJSON)
 }
 
-func pauseCmd(args []string) int {
-	fs := flag.NewFlagSet("pause", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+// splitFlags separates flags (with their values) from positional arguments so
+// subcommands accept `rella jobs add <name> --flag value` in any order.
+func splitFlags(fs *flag.FlagSet, args []string) ([]string, []string) {
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positional = append(positional, arg)
+			continue
+		}
+		flags = append(flags, arg)
+		if strings.Contains(arg, "=") {
+			continue
+		}
+		f := fs.Lookup(strings.TrimLeft(arg, "-"))
+		if f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return flags, positional
+}
+
+func jobsAddCmd(args []string) int {
+	fs := flag.NewFlagSet("jobs add", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	preset := fs.String("preset", "go", "preset name")
+	kind := fs.String("schedule", "daily", "daily, weekly, monthly, custom")
+	hour := fs.Int("hour", 3, "0-23")
+	minute := fs.Int("minute", 0, "0-59")
+	weekday := fs.Int("weekday", 6, "0=Sun ... 6=Sat")
+	day := fs.Int("day", 1, "1-31")
+	every := fs.Int("every", 6, "interval in hours for custom")
+	flags, positional := splitFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
 		return 2
 	}
-	if err := schedule.Current().Pause(); err != nil {
+	if len(positional) != 1 {
+		fmt.Println("rella: usage: rella jobs add <name> [flags]")
+		return 2
+	}
+	name := positional[0]
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Println("Job paused; run 'rella resume' to re-enable it")
-	return 0
-}
-
-func resumeCmd(args []string) int {
-	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	if _, exists := cfg.JobByName(name); exists {
+		fmt.Printf("rella: job %q already exists\n", name)
 		return 2
 	}
-	if err := schedule.Current().Resume(); err != nil {
+	p, ok := tasks.PresetByName(*preset)
+	if !ok {
+		fmt.Printf("rella: unknown preset %q\n", *preset)
+		return 2
+	}
+	job := config.Job{
+		Name:  name,
+		Tasks: p.Tasks,
+		Schedule: config.Schedule{
+			Kind: *kind, Hour: *hour, Minute: *minute, Weekday: *weekday,
+			Day: *day, IntervalHours: *every,
+		},
+	}
+	if err := job.Validate(); err != nil {
+		fmt.Println("rella:", err)
+		return 2
+	}
+	cfg.UpsertJob(job)
+	absCfg, err := filepath.Abs(*cfgPath)
+	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Println("Job resumed")
+	if err := config.Save(*cfgPath, cfg); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	binary, err := executablePath()
+	if err == nil {
+		if err := installJobs([]config.Job{job}, binary, absCfg); err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		fmt.Printf("Added and scheduled job %s\n", name)
+	} else {
+		fmt.Printf("Added job %s; run 'rella install' to schedule it\n", name)
+	}
 	return 0
+}
+
+func jobsRmCmd(args []string) int {
+	fs := flag.NewFlagSet("jobs rm", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	flags, positional := splitFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Println("rella: usage: rella jobs rm <name>")
+		return 2
+	}
+	name := positional[0]
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	if len(cfg.Jobs) == 1 {
+		fmt.Println("rella: refusing to remove the last job; edit it instead")
+		return 2
+	}
+	if _, exists := cfg.JobByName(name); !exists {
+		fmt.Printf("rella: unknown job %q\n", name)
+		return 2
+	}
+	if err := schedule.Current().Uninstall(schedule.LabelFor(name)); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	cfg.RemoveJob(name)
+	if err := config.Save(*cfgPath, cfg); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Printf("Removed job %s\n", name)
+	return 0
+}
+
+func historyCmd(args []string) int {
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	n := fs.Int("n", 10, "number of runs to show")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	return ui.History(*n, *asJSON)
+}
+
+func logsCmd(args []string) int {
+	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
+	jobName := fs.String("job", "", "job to show logs for")
+	n := fs.Int("n", 20, "number of lines per log")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	return ui.Logs(*jobName, *n)
+}
+
+func homeDir() string {
+	home, _ := os.UserHomeDir()
+	return home
 }
 
 func installedBinary(home string) string {

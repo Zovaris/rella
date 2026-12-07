@@ -11,11 +11,15 @@ import (
 	"rella/internal/tasks"
 )
 
-// Configure runs the form wizard and writes ~/.config/rella/config.toml.
-func Configure(path string, cfg config.Config) error {
+// Configure runs the form wizard for one job and writes the config file.
+func Configure(path string, cfg config.Config, jobName string) error {
+	job, ok := cfg.JobByName(jobName)
+	if !ok {
+		return fmt.Errorf("unknown job %q", jobName)
+	}
 	ShowLastRun()
 	fmt.Println()
-	preset := currentPreset(cfg)
+	preset := currentPreset(job.Tasks)
 
 	presetForm := newForm(huh.NewGroup(
 		huh.NewSelect[string]().
@@ -28,18 +32,18 @@ func Configure(path string, cfg config.Config) error {
 		return err
 	}
 
-	selected := cfg.Tasks
+	selected := job.Tasks
 	if preset != "custom" {
 		p, _ := tasks.PresetByName(preset)
 		selected = p.Tasks
 	}
 
-	kind := cfg.Schedule.Kind
-	hour := strconv.Itoa(cfg.Schedule.Hour)
-	minute := strconv.Itoa(cfg.Schedule.Minute)
-	weekday := strconv.Itoa(cfg.Schedule.Weekday)
-	day := strconv.Itoa(cfg.Schedule.Day)
-	interval := strconv.Itoa(cfg.Schedule.IntervalHours)
+	kind := job.Schedule.Kind
+	hour := strconv.Itoa(job.Schedule.Hour)
+	minute := strconv.Itoa(job.Schedule.Minute)
+	weekday := strconv.Itoa(job.Schedule.Weekday)
+	day := strconv.Itoa(job.Schedule.Day)
+	interval := strconv.Itoa(job.Schedule.IntervalHours)
 	root := cfg.Root
 	older := strconv.Itoa(cfg.OlderThanDays)
 	dryRun := cfg.DryRun
@@ -67,7 +71,7 @@ func Configure(path string, cfg config.Config) error {
 		fields = append(fields, huh.NewMultiSelect[string]().
 			Title("Tasks").
 			Description("Space to toggle, Enter to confirm.").
-			Options(taskOptions(cfg.Tasks)...).
+			Options(taskOptions(job.Tasks)...).
 			Value(&selected))
 	}
 
@@ -75,12 +79,13 @@ func Configure(path string, cfg config.Config) error {
 		return err
 	}
 
-	next := config.Config{
-		Root:          root,
-		Tasks:         selected,
-		OlderThanDays: atoi(older),
-		DryRun:        dryRun,
-		ModCache:      cfg.ModCache,
+	next := cfg
+	next.Root = root
+	next.OlderThanDays = atoi(older)
+	next.DryRun = dryRun
+	next.UpsertJob(config.Job{
+		Name:  job.Name,
+		Tasks: selected,
 		Schedule: config.Schedule{
 			Kind:          kind,
 			Hour:          atoi(hour),
@@ -89,7 +94,7 @@ func Configure(path string, cfg config.Config) error {
 			Day:           atoi(day),
 			IntervalHours: atoi(interval),
 		},
-	}
+	})
 	if err := config.Save(path, next); err != nil {
 		return err
 	}
@@ -117,14 +122,14 @@ func taskOptions(selected []string) []huh.Option[string] {
 	return opts
 }
 
-func currentPreset(cfg config.Config) string {
+func currentPreset(selected []string) string {
 	for _, p := range tasks.Presets {
-		if len(p.Tasks) != len(cfg.Tasks) {
+		if len(p.Tasks) != len(selected) {
 			continue
 		}
 		same := true
 		for i := range p.Tasks {
-			if p.Tasks[i] != cfg.Tasks[i] {
+			if p.Tasks[i] != selected[i] {
 				same = false
 				break
 			}
