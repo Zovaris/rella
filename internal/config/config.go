@@ -17,6 +17,11 @@ const DefaultJobName = "default"
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
+// ValidJobName reports whether name can be used as a job name.
+func ValidJobName(name string) bool {
+	return validName.MatchString(name)
+}
+
 // Schedule maps directly to a platform trigger.
 type Schedule struct {
 	Kind          string `toml:"kind"` // daily | weekly | monthly | custom
@@ -56,7 +61,7 @@ type Job struct {
 }
 
 func (j Job) Validate() error {
-	if !validName.MatchString(j.Name) {
+	if !ValidJobName(j.Name) {
 		return fmt.Errorf("name must be 1-32 lowercase letters, digits, '-' or '_' and start with a letter or digit")
 	}
 	if len(j.Tasks) == 0 {

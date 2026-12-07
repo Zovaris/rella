@@ -17,6 +17,26 @@ func Configure(path string, cfg config.Config, jobName string) error {
 	if !ok {
 		return fmt.Errorf("unknown job %q", jobName)
 	}
+	return jobForm(path, cfg, job)
+}
+
+// NewJobForm runs the form wizard for a job that does not exist yet.
+func NewJobForm(path string, cfg config.Config, name string) error {
+	if !config.ValidJobName(name) {
+		return fmt.Errorf("name must be 1-32 lowercase letters, digits, '-' or '_' and start with a letter or digit")
+	}
+	if _, exists := cfg.JobByName(name); exists {
+		return fmt.Errorf("job %q already exists", name)
+	}
+	preset, _ := tasks.PresetByName("go")
+	return jobForm(path, cfg, config.Job{
+		Name:     name,
+		Tasks:    preset.Tasks,
+		Schedule: config.DefaultSchedule(),
+	})
+}
+
+func jobForm(path string, cfg config.Config, job config.Job) error {
 	ShowLastRun()
 	fmt.Println()
 	preset := currentPreset(job.Tasks)

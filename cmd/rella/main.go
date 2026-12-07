@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -66,23 +67,32 @@ func usage() {
 	fmt.Println(`rella — scheduled dev cache cleanup
 
 Usage:
-  rella configure              interactive form: preset, tasks, schedule
-  rella edit [flags]           edit a job and reinstall it in one step
-  rella run [--apply] [--job]  run cleanup; config decides dry-run by default
-  rella status [--json]        schedule summary and last run
-  rella doctor [--fix]         check config, scheduler, binary and tools
-  rella jobs                   list scheduled jobs and their state
-  rella jobs add <name>        add a named job
-  rella jobs edit <name>       edit a named job
-  rella jobs rm <name>         remove a named job
-  rella pause [--job]          disable a job without deleting it
-  rella resume [--job]         re-enable a paused job
-  rella install [--job]        write and load the scheduled job(s)
-  rella uninstall [--job]      remove scheduled job(s)
-  rella history [--json]       recent runs and their results
-  rella logs [--job] [-n N]    tail the last scheduled run logs
-  rella update [--check]       update the binary from the latest release
-  rella version                print the version
+  rella configure                      interactive form for one job
+  rella edit [--job] [flags]           edit a job and reinstall it in one step
+  rella run [--apply|--dry-run] [--job]
+                                       run cleanup; config decides dry-run by default
+  rella status [--json] [--job]        schedule summary and last run
+  rella doctor [--fix]                 check config, scheduler, binary and tools
+  rella jobs                           list scheduled jobs and their state
+  rella jobs manage                    interactive menu: add, edit, remove, pause
+  rella jobs add <name> [flags]        add a job; no flags opens the form
+  rella jobs edit <name> [flags]       edit a job; no flags opens the form
+  rella jobs rm <name>                 remove a job from config and scheduler
+  rella jobs apply [--file F|-] [--prune] [--json]
+                                       apply a JSON job definition
+  rella pause [--job]                  disable a job without deleting it
+  rella resume [--job]                 re-enable a paused job
+  rella install [--job]                write and load the scheduled job(s)
+  rella uninstall [--job]              remove scheduled job(s)
+  rella history [--json] [-n N]        recent runs and their results
+  rella logs [--job] [-n N]            tail the last lines of a job's logs
+  rella update [--check]               update the binary from the latest release
+  rella version                        print the version
+
+For agents:
+  rella jobs apply --file jobs.json --json
+  rella jobs apply --json < jobs.json
+  stdin is read when --file is omitted; --prune removes jobs absent from the file.
 
 Run 'rella <command> -h' for flags.`)
 }
@@ -274,20 +284,33 @@ func editCmd(args []string) int {
 
 	changes := 0
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name != "config" {
+		switch f.Name {
+		case "config", "job", "no-install":
+		default:
 			changes++
 		}
 	})
-	if changes == 0 {
-		fmt.Println("rella: edit needs at least one change; see 'rella edit -h'")
-		return 2
-	}
-
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
+	if changes == 0 {
+		if err := ui.Configure(*cfgPath, cfg, *jobName); err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		if !*noInstall {
+			cfg, err = config.Load(*cfgPath)
+			if err != nil {
+				fmt.Println("rella:", err)
+				return 1
+			}
+			return installAndReport(cfg, *cfgPath)
+		}
+		return 0
+	}
+
 	job, ok := cfg.JobByName(*jobName)
 	if !ok {
 		fmt.Printf("rella: unknown job %q\n", *jobName)
@@ -362,21 +385,7 @@ func editCmd(args []string) int {
 	fmt.Printf("Saved %s (job %s)\n", *cfgPath, job.Name)
 
 	if !*noInstall {
-		binary, err := executablePath()
-		if err != nil {
-			fmt.Println("rella:", err)
-			return 1
-		}
-		absCfg, err := filepath.Abs(*cfgPath)
-		if err != nil {
-			fmt.Println("rella:", err)
-			return 1
-		}
-		if err := installJobs(cfg.Jobs, binary, absCfg); err != nil {
-			fmt.Println("rella:", err)
-			return 1
-		}
-		fmt.Printf("Reinstalled %d job(s) with %s\n", len(cfg.Jobs), schedule.Current().Describe())
+		return installAndReport(cfg, *cfgPath)
 	}
 	return 0
 }
@@ -411,6 +420,25 @@ func installJobs(jobs []config.Job, binary, cfgPath string) error {
 		}
 	}
 	return nil
+}
+
+func installAndReport(cfg config.Config, cfgPath string) int {
+	binary, err := executablePath()
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	absCfg, err := filepath.Abs(cfgPath)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	if err := installJobs(cfg.Jobs, binary, absCfg); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Printf("Reinstalled %d job(s) with %s\n", len(cfg.Jobs), schedule.Current().Describe())
+	return 0
 }
 
 func installCmd(args []string) int {
@@ -623,6 +651,15 @@ func jobsCmd(args []string) int {
 			return editCmd(rest)
 		case "rm":
 			return jobsRmCmd(args[1:])
+		case "apply":
+			return jobsApplyCmd(args[1:])
+		case "manage", "ui":
+			fs := flag.NewFlagSet("jobs manage", flag.ContinueOnError)
+			cfgPath := fs.String("config", config.Path(), "config file")
+			if err := fs.Parse(args[1:]); err != nil {
+				return 2
+			}
+			return ui.ManageJobs(*cfgPath)
 		}
 	}
 	fs := flag.NewFlagSet("jobs", flag.ContinueOnError)
@@ -663,6 +700,42 @@ func splitFlags(fs *flag.FlagSet, args []string) ([]string, []string) {
 	return flags, positional
 }
 
+func jobsApplyCmd(args []string) int {
+	fs := flag.NewFlagSet("jobs apply", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	file := fs.String("file", "", "JSON file (- or omitted reads stdin)")
+	prune := fs.Bool("prune", false, "remove jobs not listed in the JSON")
+	noInstall := fs.Bool("no-install", false, "save config without reinstalling")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Println("rella: usage: rella jobs apply [--file F|-] [--prune] [--json]")
+		return 2
+	}
+	data, err := readApplyInput(*file)
+	if err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	return ui.ApplyJobs(*cfgPath, data, *prune, *noInstall, *asJSON)
+}
+
+func readApplyInput(file string) ([]byte, error) {
+	if file != "" && file != "-" {
+		return os.ReadFile(file)
+	}
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeCharDevice != 0 {
+		return nil, fmt.Errorf("no JSON on stdin; pass --file jobs.json or pipe JSON into rella")
+	}
+	return io.ReadAll(os.Stdin)
+}
+
 func jobsAddCmd(args []string) int {
 	fs := flag.NewFlagSet("jobs add", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
@@ -690,6 +763,24 @@ func jobsAddCmd(args []string) int {
 	if _, exists := cfg.JobByName(name); exists {
 		fmt.Printf("rella: job %q already exists\n", name)
 		return 2
+	}
+	changes := 0
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "config" {
+			changes++
+		}
+	})
+	if changes == 0 {
+		if err := ui.NewJobForm(*cfgPath, cfg, name); err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		cfg, err = config.Load(*cfgPath)
+		if err != nil {
+			fmt.Println("rella:", err)
+			return 1
+		}
+		return installAndReport(cfg, *cfgPath)
 	}
 	p, ok := tasks.PresetByName(*preset)
 	if !ok {
