@@ -9,7 +9,7 @@ import (
 )
 
 func TestTaskTrigger(t *testing.T) {
-	s := config.Default().Schedule
+	s := config.Default().Jobs[0].Schedule
 	s.Kind, s.Hour, s.Minute = "daily", 22, 0
 	got, err := taskTrigger(s)
 	if err != nil || len(got) != 4 || got[2] != "22:00" {

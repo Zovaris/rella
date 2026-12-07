@@ -10,17 +10,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"rella/internal/config"
 )
 
 type macScheduler struct{}
 
 func Current() Scheduler { return macScheduler{} }
 
-func plistPath() string {
+func plistPath(label string) string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "LaunchAgents", Label+".plist")
+	return filepath.Join(home, "Library", "LaunchAgents", label+".plist")
 }
 
 func guiDomain() string {
@@ -59,6 +57,7 @@ func inspectPlist(path string, disabled map[string]bool) JobInfo {
 	} else {
 		info.Label = strings.TrimSuffix(filepath.Base(path), ".plist")
 	}
+	info.Name = NameForLabel(info.Label)
 	if m := regexp.MustCompile(`(?s)<key>ProgramArguments</key>\s*<array>(.*?)</array>`).FindSubmatch(b); m != nil {
 		args := regexp.MustCompile(`(?s)<string>(.*?)</string>`).FindAllSubmatch(m[1], -1)
 		if len(args) > 0 {
@@ -74,54 +73,59 @@ func inspectPlist(path string, disabled map[string]bool) JobInfo {
 	return info
 }
 
-func (macScheduler) Install(cfg config.Config, binary, configPath string) error {
-	data, err := Render(cfg, binary, configPath)
+func (macScheduler) Install(spec JobSpec) error {
+	if err := EnsureLogDir(spec); err != nil {
+		return err
+	}
+	data, err := Render(spec)
 	if err != nil {
 		return err
 	}
-	path := plistPath()
+	path := plistPath(spec.Label)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return err
 	}
-	bootout()
-	launchctl("enable", guiDomain()+"/"+Label)
+	bootout(spec.Label)
+	if _, err := launchctl("enable", guiDomain()+"/"+spec.Label); err != nil {
+		return err
+	}
 	_, err = launchctl("bootstrap", guiDomain(), path)
 	return err
 }
 
-func (macScheduler) Uninstall() error {
-	bootout()
-	launchctl("disable", guiDomain()+"/"+Label)
-	path := plistPath()
+func (macScheduler) Uninstall(label string) error {
+	bootout(label)
+	launchctl("disable", guiDomain()+"/"+label)
+	path := plistPath(label)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
 	return os.Remove(path)
 }
 
-func (macScheduler) Kickstart() error {
-	_, err := launchctl("kickstart", "-k", guiDomain()+"/"+Label)
+func (macScheduler) Kickstart(label string) error {
+	_, err := launchctl("kickstart", "-k", guiDomain()+"/"+label)
 	return err
 }
 
-func (macScheduler) Installed() bool {
-	_, err := os.Stat(plistPath())
+func (macScheduler) Installed(label string) bool {
+	_, err := os.Stat(plistPath(label))
 	return err == nil
 }
 
-func (macScheduler) Inspect() (JobInfo, error) {
-	if !Current().Installed() {
+func (macScheduler) Inspect(label string) (JobInfo, error) {
+	if !Current().Installed(label) {
 		return JobInfo{}, os.ErrNotExist
 	}
-	return inspectPlist(plistPath(), disabledLabels()), nil
+	return inspectPlist(plistPath(label), disabledLabels()), nil
 }
 
 func (macScheduler) List() ([]JobInfo, error) {
 	home, _ := os.UserHomeDir()
-	paths, err := filepath.Glob(filepath.Join(home, "Library", "LaunchAgents", "*rella*.plist"))
+	paths, err := filepath.Glob(filepath.Join(home, "Library", "LaunchAgents", Label+"*.plist"))
 	if err != nil {
 		return nil, err
 	}
@@ -133,32 +137,31 @@ func (macScheduler) List() ([]JobInfo, error) {
 	return jobs, nil
 }
 
-func (macScheduler) Pause() error {
-	bootout()
-	if _, err := launchctl("disable", guiDomain()+"/"+Label); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (macScheduler) Resume() error {
-	if _, err := os.Stat(plistPath()); err != nil {
-		return fmt.Errorf("no installed job to resume: %w", err)
-	}
-	if _, err := launchctl("enable", guiDomain()+"/"+Label); err != nil {
-		return err
-	}
-	bootout()
-	_, err := launchctl("bootstrap", guiDomain(), plistPath())
+func (macScheduler) Pause(label string) error {
+	bootout(label)
+	_, err := launchctl("disable", guiDomain()+"/"+label)
 	return err
 }
 
-func (macScheduler) Paused() bool {
-	return disabledLabels()[Label]
+func (macScheduler) Resume(label string) error {
+	path := plistPath(label)
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("no installed job to resume: %w", err)
+	}
+	if _, err := launchctl("enable", guiDomain()+"/"+label); err != nil {
+		return err
+	}
+	bootout(label)
+	_, err := launchctl("bootstrap", guiDomain(), path)
+	return err
+}
+
+func (macScheduler) Paused(label string) bool {
+	return disabledLabels()[label]
 }
 
 func (macScheduler) Describe() string { return "launchd agent" }
 
-func bootout() {
-	launchctl("bootout", guiDomain()+"/"+Label)
+func bootout(label string) {
+	launchctl("bootout", guiDomain()+"/"+label)
 }

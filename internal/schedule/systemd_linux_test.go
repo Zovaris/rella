@@ -33,7 +33,7 @@ func TestTimerTrigger(t *testing.T) {
 		{"custom", "OnUnitActiveSec=6h"},
 	}
 	for _, tc := range cases {
-		s := config.Default().Schedule
+		s := config.Default().Jobs[0].Schedule
 		s.Kind, s.Hour, s.Minute = tc.kind, 22, 0
 		got, err := timerTrigger(s)
 		if err != nil || !strings.Contains(got, tc.want) {

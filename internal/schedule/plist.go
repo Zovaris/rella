@@ -25,6 +25,8 @@ var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.
     <string>run</string>
     <string>--config</string>
     <string>{{.ConfigPath}}</string>
+    <string>--job</string>
+    <string>{{.Name}}</string>
     <string>--trigger</string>
     <string>launchd</string>
   </array>
@@ -40,23 +42,24 @@ var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.
 `))
 
 type plistData struct {
-	Label, Binary, ConfigPath, Path, Stdout, Stderr, Trigger string
+	Label, Binary, ConfigPath, Name, Path, Stdout, Stderr, Trigger string
 }
 
-// Render builds a launchd agent from the schedule in the config.
-func Render(cfg config.Config, binary, configPath string) ([]byte, error) {
-	trigger, err := triggerFor(cfg.Schedule)
+// Render builds a launchd agent from one job spec.
+func Render(spec JobSpec) ([]byte, error) {
+	trigger, err := triggerFor(spec.Schedule)
 	if err != nil {
 		return nil, err
 	}
 	home, _ := os.UserHomeDir()
 	data := plistData{
-		Label:      Label,
-		Binary:     html.EscapeString(binary),
-		ConfigPath: html.EscapeString(configPath),
+		Label:      html.EscapeString(spec.Label),
+		Binary:     html.EscapeString(spec.Binary),
+		ConfigPath: html.EscapeString(spec.ConfigPath),
+		Name:       html.EscapeString(spec.Name),
 		Path:       html.EscapeString(filepath.Join(home, ".volta/bin") + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
-		Stdout:     html.EscapeString(filepath.Join(home, "Library", "Logs", "rella.log")),
-		Stderr:     html.EscapeString(filepath.Join(home, "Library", "Logs", "rella.err.log")),
+		Stdout:     html.EscapeString(spec.Stdout),
+		Stderr:     html.EscapeString(spec.Stderr),
 		Trigger:    trigger,
 	}
 	var buf bytes.Buffer

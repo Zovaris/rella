@@ -32,6 +32,10 @@ func unitQuote(s string) string {
 	return `"` + s + `"`
 }
 
+func unitPath(s string) string {
+	return strings.ReplaceAll(s, "%", "%%")
+}
+
 func systemd(args ...string) error {
 	cmd := exec.Command("systemctl", append([]string{"--user"}, args...)...)
 	out, err := cmd.CombinedOutput()
@@ -54,17 +58,17 @@ func isPaused(state string) bool {
 	return false
 }
 
-func inspectUnit(name string) JobInfo {
-	info := JobInfo{Label: name}
-	b, err := os.ReadFile(filepath.Join(systemdDir(), name+".service"))
+func inspectUnit(label string) JobInfo {
+	info := JobInfo{Label: label, Name: NameForLabel(label)}
+	b, err := os.ReadFile(filepath.Join(systemdDir(), label+".service"))
 	if err == nil {
 		if m := regexp.MustCompile(`(?m)^ExecStart="([^"]+)" run --config "([^"]+)"`).FindSubmatch(b); m != nil {
 			info.Binary = strings.ReplaceAll(string(m[1]), "%%", "%")
 			info.ConfigPath = strings.ReplaceAll(string(m[2]), "%%", "%")
 		}
 	}
-	info.Loaded = systemdOutput("is-active", name+".timer") == "active"
-	info.Paused = isPaused(systemdOutput("is-enabled", name+".timer"))
+	info.Loaded = systemdOutput("is-active", label+".timer") == "active"
+	info.Paused = isPaused(systemdOutput("is-enabled", label+".timer"))
 	return info
 }
 
@@ -84,51 +88,58 @@ func timerTrigger(s config.Schedule) (string, error) {
 	}
 }
 
-func (linuxScheduler) Install(cfg config.Config, binary, configPath string) error {
-	trigger, err := timerTrigger(cfg.Schedule)
+func (linuxScheduler) Install(spec JobSpec) error {
+	if err := EnsureLogDir(spec); err != nil {
+		return err
+	}
+	trigger, err := timerTrigger(spec.Schedule)
 	if err != nil {
 		return err
 	}
 	service := fmt.Sprintf(`[Unit]
-Description=rella development cache cleanup
+Description=rella development cache cleanup (%s)
 
 [Service]
 Type=oneshot
 Environment=PATH=%s
-ExecStart=%s run --config %s --trigger systemd
-`, strings.ReplaceAll(os.Getenv("PATH"), "%", "%%"), unitQuote(binary), unitQuote(configPath))
+ExecStart=%s run --config %s --job %s --trigger systemd
+StandardOutput=append:%s
+StandardError=append:%s
+`, spec.Name, strings.ReplaceAll(os.Getenv("PATH"), "%", "%%"),
+		unitQuote(spec.Binary), unitQuote(spec.ConfigPath), unitQuote(spec.Name),
+		unitPath(spec.Stdout), unitPath(spec.Stderr))
 	timer := fmt.Sprintf(`[Unit]
-Description=Run rella development cache cleanup
+Description=Run rella development cache cleanup (%s)
 
 [Timer]
 %s
-Unit=rella.service
+Unit=%s.service
 
 [Install]
 WantedBy=timers.target
-`, trigger)
+`, spec.Name, trigger, spec.Label)
 
 	dir := systemdDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "rella.service"), []byte(service), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, spec.Label+".service"), []byte(service), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "rella.timer"), []byte(timer), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, spec.Label+".timer"), []byte(timer), 0o644); err != nil {
 		return err
 	}
 	if err := systemd("daemon-reload"); err != nil {
 		return err
 	}
-	return systemd("enable", "--now", "rella.timer")
+	return systemd("enable", "--now", spec.Label+".timer")
 }
 
-func (linuxScheduler) Uninstall() error {
-	systemd("disable", "--now", "rella.timer") // ignore: it may not be enabled
+func (linuxScheduler) Uninstall(label string) error {
+	systemd("disable", "--now", label+".timer") // ignore: it may not be enabled
 	dir := systemdDir()
-	for _, name := range []string{"rella.timer", "rella.service"} {
-		path := filepath.Join(dir, name)
+	for _, suffix := range []string{".timer", ".service"} {
+		path := filepath.Join(dir, label+suffix)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			continue
 		}
@@ -140,45 +151,45 @@ func (linuxScheduler) Uninstall() error {
 	return nil
 }
 
-func (linuxScheduler) Kickstart() error {
-	return systemd("start", "rella.service")
+func (linuxScheduler) Kickstart(label string) error {
+	return systemd("start", label+".service")
 }
 
-func (linuxScheduler) Installed() bool {
-	_, err := os.Stat(filepath.Join(systemdDir(), "rella.timer"))
+func (linuxScheduler) Installed(label string) bool {
+	_, err := os.Stat(filepath.Join(systemdDir(), label+".timer"))
 	return err == nil
 }
 
-func (linuxScheduler) Inspect() (JobInfo, error) {
-	if !Current().Installed() {
+func (linuxScheduler) Inspect(label string) (JobInfo, error) {
+	if !Current().Installed(label) {
 		return JobInfo{}, os.ErrNotExist
 	}
-	return inspectUnit("rella"), nil
+	return inspectUnit(label), nil
 }
 
 func (linuxScheduler) List() ([]JobInfo, error) {
-	paths, err := filepath.Glob(filepath.Join(systemdDir(), "rella*.timer"))
+	paths, err := filepath.Glob(filepath.Join(systemdDir(), Label+"*.timer"))
 	if err != nil {
 		return nil, err
 	}
 	jobs := make([]JobInfo, 0, len(paths))
 	for _, path := range paths {
-		name := strings.TrimSuffix(filepath.Base(path), ".timer")
-		jobs = append(jobs, inspectUnit(name))
+		label := strings.TrimSuffix(filepath.Base(path), ".timer")
+		jobs = append(jobs, inspectUnit(label))
 	}
 	return jobs, nil
 }
 
-func (linuxScheduler) Pause() error {
-	return systemd("disable", "--now", "rella.timer")
+func (linuxScheduler) Pause(label string) error {
+	return systemd("disable", "--now", label+".timer")
 }
 
-func (linuxScheduler) Resume() error {
-	return systemd("enable", "--now", "rella.timer")
+func (linuxScheduler) Resume(label string) error {
+	return systemd("enable", "--now", label+".timer")
 }
 
-func (linuxScheduler) Paused() bool {
-	return isPaused(systemdOutput("is-enabled", "rella.timer"))
+func (linuxScheduler) Paused(label string) bool {
+	return isPaused(systemdOutput("is-enabled", label+".timer"))
 }
 
 func (linuxScheduler) Describe() string { return "systemd user timer" }
