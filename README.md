@@ -36,11 +36,12 @@ rella keeps the safe rules in one place: only idle projects, only restorable `no
 
 | | |
 |---|---|
+| **Homebrew** (macOS, Linux) | `brew install sthbryan/tap/rella` |
 | **Install script** (macOS, Linux) | `curl -fsSL https://raw.githubusercontent.com/Zovaris/rella/main/install.sh \| sh` |
-| **Released binary** | `rella-{macos,linux}-{x64,arm64}` from the [latest release](https://github.com/Zovaris/rella/releases/latest) |
+| **Released binary** | `rella-{macos,linux,windows}-{x64,arm64}` from the [latest release](https://github.com/Zovaris/rella/releases/latest) |
 | **From source** | `go build -o ~/.local/bin/rella ./cmd/rella`, with Go 1.26+ |
 
-The script downloads the binary for your OS and architecture, verifies it against `SHA256SUMS`, clears the macOS quarantine flag and installs it to `~/.local/bin`. Set `INSTALL_DIR` to change the destination or `RELLA_VERSION=v0.1.0` to pin a version.
+The script downloads the binary for your OS and architecture, verifies it against `SHA256SUMS`, clears the macOS quarantine flag and installs it to `~/.local/bin`. Set `INSTALL_DIR` to change the destination or `RELLA_VERSION=v0.1.0` to pin a version. Homebrew installs are upgraded with `brew upgrade sthbryan/tap/rella`; `rella update` deliberately leaves them alone so Homebrew's file list stays in sync.
 
 > [!NOTE]
 > Scheduling uses each platform's native scheduler: launchd on macOS, a systemd user timer on Linux, and Task Scheduler on Windows. Run `rella install` on the machine you want to schedule.
