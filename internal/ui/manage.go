@@ -56,7 +56,9 @@ func ManageJobs(cfgPath string) int {
 		case "toggle":
 			err = manageToggle(cfgPath, cfg)
 		case "list":
-			Jobs(cfgPath, false)
+			if code := Jobs(cfgPath, false); code != 0 {
+				return code
+			}
 		}
 		if errors.Is(err, huh.ErrUserAborted) {
 			continue
@@ -125,15 +127,15 @@ func manageRemove(cfgPath string, cfg config.Config) error {
 	if err != nil || !confirm {
 		return err
 	}
-	if err := schedule.Current().Uninstall(schedule.LabelFor(name)); err != nil {
-		return err
-	}
 	next, err := config.Load(cfgPath)
 	if err != nil {
 		return err
 	}
 	next.RemoveJob(name)
 	if err := config.Save(cfgPath, next); err != nil {
+		return err
+	}
+	if err := schedule.Current().Uninstall(schedule.LabelFor(name)); err != nil {
 		return err
 	}
 	fmt.Printf("Removed job %s\n", name)

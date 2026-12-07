@@ -104,7 +104,7 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 | `rella jobs add <name> [flags]` | Add a named job and schedule it; with no flags it opens the form |
 | `rella jobs edit <name> [flags]` | Edit a named job (`rella jobs edit <name> --hour 10`); with no flags it opens the form |
 | `rella jobs rm <name>` | Remove a named job from the config and from the scheduler |
-| `rella jobs apply [--file F\|-] [--prune] [--json]` | Apply a JSON job definition, save and reinstall in one call |
+| `rella jobs apply [--file F\|-] [--prune] [--no-install] [--json]` | Apply a JSON job definition, save and reinstall in one call |
 | `rella pause [--job]` | Disable a job without deleting it (persists across reboots) |
 | `rella resume [--job]` | Re-enable a paused job |
 | `rella install [--job] [--kickstart]` | Write and load the scheduled job(s), also re-enables paused jobs |
@@ -236,7 +236,7 @@ The JSON result has a stable shape:
 }
 ```
 
-`ok` is `false` and the exit code is `1` on any validation or install error. Exit codes are consistent across commands: `0` success, `1` failure, `2` invalid usage. For read-only checks, `status --json`, `jobs --json` and `history --json` expose the same fields as their text output. Point any command at an isolated config with `RELLA_CONFIG=/tmp/rella-test.toml` to try changes without touching the real one.
+`ok` is `false` and the exit code is `1` on any validation or install error; in that case the config is left untouched and the scheduler may need `rella doctor --fix`. `removed` lists jobs removed from the config, `uninstalled` lists those actually removed from the scheduler (empty with `--no-install`). Exit codes are consistent across commands: `0` success, `1` failure (including invalid input), `2` invalid command usage. For read-only checks, `status --json`, `jobs --json` and `history --json` expose the same fields as their text output. Point any command at an isolated config with `RELLA_CONFIG=/tmp/rella-test.toml` to try changes without touching the real one.
 
 ## Configuration
 
