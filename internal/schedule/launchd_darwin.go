@@ -1,3 +1,5 @@
+//go:build darwin
+
 package schedule
 
 import (
@@ -9,7 +11,11 @@ import (
 	"rella/internal/config"
 )
 
-func PlistPath() string {
+type macScheduler struct{}
+
+func Current() Scheduler { return macScheduler{} }
+
+func plistPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", Label+".plist")
 }
@@ -18,12 +24,12 @@ func guiDomain() string {
 	return fmt.Sprintf("gui/%d", os.Getuid())
 }
 
-func Install(cfg config.Config, binary, configPath string) error {
+func (macScheduler) Install(cfg config.Config, binary, configPath string) error {
 	data, err := Render(cfg, binary, configPath)
 	if err != nil {
 		return err
 	}
-	path := PlistPath()
+	path := plistPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -38,22 +44,29 @@ func Install(cfg config.Config, binary, configPath string) error {
 	return nil
 }
 
-func Uninstall() error {
+func (macScheduler) Uninstall() error {
 	bootout()
-	path := PlistPath()
+	path := plistPath()
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
 	return os.Remove(path)
 }
 
-func Kickstart() error {
+func (macScheduler) Kickstart() error {
 	out, err := exec.Command("launchctl", "kickstart", "-k", guiDomain()+"/"+Label).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("launchctl kickstart: %w: %s", err, out)
 	}
 	return nil
 }
+
+func (macScheduler) Installed() bool {
+	_, err := os.Stat(plistPath())
+	return err == nil
+}
+
+func (macScheduler) Describe() string { return "launchd agent" }
 
 func bootout() {
 	exec.Command("launchctl", "bootout", guiDomain()+"/"+Label).CombinedOutput()

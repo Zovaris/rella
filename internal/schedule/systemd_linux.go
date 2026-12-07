@@ -1,0 +1,124 @@
+//go:build linux
+
+package schedule
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"rella/internal/config"
+)
+
+type linuxScheduler struct{}
+
+func Current() Scheduler { return linuxScheduler{} }
+
+func systemdDir() string {
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		return filepath.Join(x, "systemd", "user")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "systemd", "user")
+}
+
+func unitQuote(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, `%`, `%%`)
+	return `"` + s + `"`
+}
+
+func systemd(args ...string) error {
+	cmd := exec.Command("systemctl", append([]string{"--user"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func timerTrigger(s config.Schedule) (string, error) {
+	clock := fmt.Sprintf("%02d:%02d:00", s.Hour, s.Minute)
+	switch s.Kind {
+	case "daily":
+		return "OnCalendar=*-*-* " + clock, nil
+	case "weekly":
+		return "OnCalendar=" + weekdayNames[s.Weekday] + " " + clock, nil
+	case "monthly":
+		return fmt.Sprintf("OnCalendar=*-*-%02d %s", s.Day, clock), nil
+	case "custom":
+		return fmt.Sprintf("OnUnitActiveSec=%dh\nOnBootSec=%dh", s.IntervalHours, s.IntervalHours), nil
+	default:
+		return "", fmt.Errorf("unknown schedule kind %q", s.Kind)
+	}
+}
+
+func (linuxScheduler) Install(cfg config.Config, binary, configPath string) error {
+	trigger, err := timerTrigger(cfg.Schedule)
+	if err != nil {
+		return err
+	}
+	service := fmt.Sprintf(`[Unit]
+Description=rella development cache cleanup
+
+[Service]
+Type=oneshot
+Environment=PATH=%s
+ExecStart=%s run --config %s --trigger systemd
+`, strings.ReplaceAll(os.Getenv("PATH"), "%", "%%"), unitQuote(binary), unitQuote(configPath))
+	timer := fmt.Sprintf(`[Unit]
+Description=Run rella development cache cleanup
+
+[Timer]
+%s
+Unit=rella.service
+
+[Install]
+WantedBy=timers.target
+`, trigger)
+
+	dir := systemdDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rella.service"), []byte(service), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rella.timer"), []byte(timer), 0o644); err != nil {
+		return err
+	}
+	if err := systemd("daemon-reload"); err != nil {
+		return err
+	}
+	return systemd("enable", "--now", "rella.timer")
+}
+
+func (linuxScheduler) Uninstall() error {
+	systemd("disable", "--now", "rella.timer") // ignore: it may not be enabled
+	dir := systemdDir()
+	for _, name := range []string{"rella.timer", "rella.service"} {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	systemd("daemon-reload") // ignore: systemd may not be running
+	return nil
+}
+
+func (linuxScheduler) Kickstart() error {
+	return systemd("start", "rella.service")
+}
+
+func (linuxScheduler) Installed() bool {
+	_, err := os.Stat(filepath.Join(systemdDir(), "rella.timer"))
+	return err == nil
+}
+
+func (linuxScheduler) Describe() string { return "systemd user timer" }

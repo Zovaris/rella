@@ -1,0 +1,30 @@
+//go:build linux
+
+package schedule
+
+import (
+	"strings"
+	"testing"
+
+	"rella/internal/config"
+)
+
+func TestTimerTrigger(t *testing.T) {
+	cases := []struct {
+		kind string
+		want string
+	}{
+		{"daily", "OnCalendar=*-*-* 22:00:00"},
+		{"weekly", "OnCalendar=Sat 22:00:00"},
+		{"monthly", "OnCalendar=*-*-01 22:00:00"},
+		{"custom", "OnUnitActiveSec=6h"},
+	}
+	for _, tc := range cases {
+		s := config.Default().Schedule
+		s.Kind, s.Hour, s.Minute = tc.kind, 22, 0
+		got, err := timerTrigger(s)
+		if err != nil || !strings.Contains(got, tc.want) {
+			t.Fatalf("%s: got %q, %v; want %q", tc.kind, got, err, tc.want)
+		}
+	}
+}
