@@ -10,7 +10,7 @@ A small Go tool that cleans Go, Rust, Node, Homebrew and pnpm caches on a schedu
 [![Release](https://img.shields.io/github/v/release/Zovaris/rella?style=flat-square)](https://github.com/Zovaris/rella/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Status and doctor](#status-and-doctor) · [Configuration](#configuration) · [Development](#development)
+[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Status, jobs and doctor](#status-jobs-and-doctor) · [Configuration](#configuration) · [Development](#development)
 
 </div>
 
@@ -53,6 +53,8 @@ rella configure            # pick a preset, a schedule and the idle threshold
 rella install --kickstart  # write the launchd agent and run once
 rella status               # schedule summary, next run and last result
 rella doctor               # verify config, scheduler, binary and tools
+rella jobs add weekend --preset rust --schedule weekly --weekday 6 --hour 9
+rella history              # recent runs and their results
 ```
 
 The form shows the last run first. Choose `rust` and you only choose when it runs; choose `custom` to pick tasks yourself. Press `Esc` or `Ctrl+C` to leave the form without saving.
@@ -68,11 +70,11 @@ Non-interactive configuration writes the same TOML file and skips the form.
 
 | Platform | What `rella install` writes |
 |---|---|
-| macOS | `~/Library/LaunchAgents/dev.bryan.rella.plist` (launchd) |
-| Linux | `~/.config/systemd/user/rella.service` and `rella.timer` (systemd user) |
-| Windows | A scheduled task named `rella` (Task Scheduler) |
+| macOS | `~/Library/LaunchAgents/dev.bryan.rella[.<job>].plist` (launchd) |
+| Linux | `~/.config/systemd/user/dev.bryan.rella[.<job>].{service,timer}` (systemd user) |
+| Windows | A scheduled task named `dev.bryan.rella[.<job>]` (Task Scheduler) |
 
-`daily`, `weekly`, `monthly` and `custom` (every N hours) map to the native trigger on each platform. `rella uninstall` removes the job; `rella status` shows the trigger, the countdown to the next run and the last result.
+`daily`, `weekly`, `monthly` and `custom` (every N hours) map to the native trigger on each platform. Jobs have names: the original `default` job keeps the plain `dev.bryan.rella` label, and every other job gets a `.name` suffix. Each scheduled command includes `--job <name>` so the right task list runs at the right time.
 
 ## Presets
 
@@ -91,23 +93,29 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 
 | Command | Effect |
 |---|---|
-| `rella configure` | Interactive preset, task and schedule form |
-| `rella run [--apply\|--dry-run]` | Run cleanup; the config decides whether files are deleted |
-| `rella status` | Schedule summary: trigger, countdown to the next run, last result and details |
-| `rella doctor` | Check binary, config, state, scheduler, scheduled job and cleanup tools |
+| `rella configure [--job]` | Interactive preset, task and schedule form |
+| `rella edit [--job] [flags]` | Edit a job and reinstall it in one step |
+| `rella run [--apply\|--dry-run] [--job]` | Run cleanup; the config decides whether files are deleted |
+| `rella status [--json] [--job]` | Schedule summary: trigger, countdown to the next run, last result and details |
+| `rella doctor [--fix]` | Check binary, config, state, scheduler, jobs and cleanup tools; `--fix` reinstalls stale jobs |
 | `rella jobs` | List rella jobs with state, trigger, countdown and last result |
-| `rella pause` | Disable the job without deleting it (persists across reboots) |
-| `rella resume` | Re-enable a paused job |
-| `rella install [--kickstart]` | Write and load the scheduled job, also re-enables a paused job |
-| `rella uninstall` | Remove the scheduled job |
+| `rella jobs add <name>` | Add a named job and schedule it |
+| `rella jobs edit <name>` | Edit a named job (`rella jobs edit <name> --hour 10`) |
+| `rella jobs rm <name>` | Remove a named job from the config and from the scheduler |
+| `rella pause [--job]` | Disable a job without deleting it (persists across reboots) |
+| `rella resume [--job]` | Re-enable a paused job |
+| `rella install [--job] [--kickstart]` | Write and load the scheduled job(s), also re-enables paused jobs |
+| `rella uninstall [--job]` | Remove scheduled job(s) |
+| `rella history [--json] [-n N]` | Recent runs and their results |
+| `rella logs [--job] [-n N]` | Tail the last lines of a job's logs |
 | `rella update [--check]` | Update the binary from the latest GitHub release |
 | `rella version` | Print the version |
 
-Run `rella <command> -h` for the flags. `status`, `doctor` and `jobs` accept `--config`.
+Run `rella <command> -h` for the flags. `status`, `doctor`, `jobs`, `configure`, `install`, `uninstall`, `pause` and `resume` accept `--config`; commands that take a job accept `--job`.
 
-## Status and doctor
+## Status, jobs and doctor
 
-`status` answers "what is scheduled and how did it go":
+`status` answers "what is scheduled and how did it go" for one job (`--job`, default by default):
 
 ```
 rella status
@@ -123,47 +131,56 @@ rella status
   Scope        root ~/Codes · idle 30d · live cleanup
 ```
 
-The next-run time is computed in local time from the config. For `custom` schedules it is an estimate based on the last activation, because launchd counts the interval from when the job last ran.
+The next-run time is computed in local time from the config. For `custom` schedules it is an estimate based on the job's last activation, because launchd counts the interval from when the job last ran. `status --json`, `jobs --json` and `history --json` produce machine-readable output with the same fields.
 
 `doctor` answers "is everything actually working?" — it checks the running binary, config validity, the last run, the scheduler's loaded state, whether the scheduled binary and config still match, the tools required by your enabled tasks, and that the config/state directories are writable:
 
 ```
 rella doctor
 
-  ok    binary      /opt/homebrew/bin/rella · 0.1.0
-  ok    config      ~/.config/rella/config.toml · valid
-  ok    state       last run success · 11m ago
-  ok    scheduler   launchd agent · installed, loaded
-  ok    job binary  /opt/homebrew/bin/rella · matches
-  warn  tools       cargo (rust) not found · task will be skipped
-  ok    paths       config and state directories writable
+  ok    binary             /opt/homebrew/bin/rella · 0.2.0
+  ok    config             ~/.config/rella/config.toml · valid · 1 job(s)
+  ok    state              last run success · 11m ago
+  ok    job default        launchd agent · installed, loaded
+  ok    job default binary /opt/homebrew/bin/rella · matches
+  warn  tools             cargo (rust) not found · task will be skipped
+  ok    paths             config and state directories writable
 
-  6 ok · 1 warning · 0 failed
+  7 ok · 1 warning · 0 failed
 ```
 
-Warnings still exit 0; a failed check exits 1. Running `doctor` with `go run` reports a `job binary` failure because the temporary build is not the scheduled binary — run the installed binary instead.
+Warnings still exit 0; a failed check exits 1. `rella doctor --fix` reinstalls jobs whose scheduled binary or config path is stale, then re-checks everything. Running `doctor` with `go run` reports a `job binary` failure because the temporary build is not the scheduled binary — run the installed binary instead.
 
 ## Jobs and pausing
 
-`rella jobs` lists every rella job the platform scheduler knows about:
+You can run several jobs with different task lists and schedules. `rella jobs` lists every rella job the platform scheduler knows about:
 
 ```
 rella jobs
 
-  JOB                SCHEDULER           STATE    SCHEDULE             NEXT           LAST RUN
-  dev.bryan.rella    launchd agent       active   daily at 22:00       in 1h 14m      success · 29m ago
-
-  1 job(s) · 'rella pause' disables, 'rella resume' re-enables
+  JOB       SCHEDULER       STATE    SCHEDULE                 NEXT               LAST RUN
+  default   launchd agent   active   daily at 22:00           in 1h 1m           success · 1m ago
+  weekend   launchd agent   active   weekly on Sat at 09:00   in 5d 12h 2m       —
 ```
 
-`STATE` is `active`, `paused` or `not loaded`. Pausing keeps the config, the plist/unit/task and the last-run history. It uses `launchctl disable` on macOS, `systemctl --user disable --now` on Linux and `schtasks /Change /DISABLE` on Windows, so it survives a reboot. `rella resume` reverses it, and `rella install` also clears a paused state.
+`STATE` is `active`, `paused` or `not loaded`. Add, edit and remove jobs with:
 
 ```bash
-rella pause     # stop running the job; nothing is deleted
-rella resume    # run it on its normal schedule again
+rella jobs add weekend --preset rust --schedule weekly --weekday 6 --hour 9
+rella jobs edit weekend --hour 10
+rella edit --job default --hour 23          # save + reinstall in one step
+rella jobs rm weekend                       # remove from config and scheduler
 ```
 
-`rella uninstall` is the destructive option: it removes the job entirely.
+`rella edit` accepts the same flags as the non-interactive `configure` (`--preset`, `--tasks go,rust`, `--schedule`, `--hour`, `--minute`, `--weekday`, `--day`, `--every`, `--root`, `--older-than`, `--apply`, `--dry-run`, `--name` to rename). It reinstalls every configured job so the scheduler can never drift from the config; use `--no-install` to only save the file.
+
+Pausing keeps the config, the plist/unit/task and the run history. It uses `launchctl disable` on macOS, `systemctl --user disable --now` on Linux and `schtasks /Change /DISABLE` on Windows, so it survives a reboot. `rella resume` reverses it, and `rella install` also clears a paused state. `rella uninstall` is the destructive option: it removes the scheduled job without touching the config.
+
+```bash
+rella pause --job weekend
+rella resume --job weekend
+rella pause                  # all configured jobs
+```
 
 ## Configuration
 
@@ -171,19 +188,31 @@ rella resume    # run it on its normal schedule again
 
 ```toml
 root = "/Users/sthbryan/Codes"
-tasks = ["go", "rust", "node", "brew", "pnpm"]
 older_than_days = 30
 dry_run = false
 modcache = false
 
-[schedule]
-kind = "daily"          # daily | weekly | monthly | custom
-hour = 3
-minute = 0
-weekday = 6             # 0=Sun ... 6=Sat, used by weekly
-day = 1                 # used by monthly
-interval_hours = 6      # used by custom (StartInterval)
+[[jobs]]
+  name = "default"
+  tasks = ["go", "rust"]
+  [jobs.schedule]
+    kind = "daily"          # daily | weekly | monthly | custom
+    hour = 22
+    minute = 0
+    weekday = 6             # 0=Sun ... 6=Sat, used by weekly
+    day = 1                 # used by monthly
+    interval_hours = 6      # used by custom (StartInterval)
+
+[[jobs]]
+  name = "weekend"
+  tasks = ["rust"]
+  [jobs.schedule]
+    kind = "weekly"
+    hour = 9
+    weekday = 6
 ```
+
+`root`, `older_than_days`, `dry_run` and `modcache` are shared by all jobs; each job owns only its `name`, `tasks` and `schedule`. Names must be lowercase letters, digits, `-` or `_` (max 32 chars). Configs written by v0.1/v0.2 with a top-level `tasks` and `[schedule]` are migrated automatically to a single job named `default` the next time rella saves the file.
 
 `dry_run = true` logs actions without deleting anything. `older_than_days = 0` includes active projects; the default of 30 skips any project with a source change in the last month. `modcache = true` adds `go clean -modcache`, which forces re-downloads and is best kept off on a daily schedule.
 
@@ -191,9 +220,9 @@ The form writes this file through a temporary file and a rename, so a crash cann
 
 ## State and logs
 
-Every run writes `~/.local/state/rella/last-run.json` with start and end times, `success` / `failure` / `interrupted`, trigger, freed bytes, selected tasks and errors. A file lock prevents overlapping runs, and a `running` record older than two hours is reported as `interrupted`.
+Every run writes `~/.local/state/rella/last-run.json` with start and end times, `success` / `failure` / `interrupted`, trigger, job name, freed bytes, selected tasks and errors. The last 50 runs are kept in `~/.local/state/rella/history.json` and shown by `rella history`. A file lock prevents overlapping runs, and a `running` record older than two hours is reported as `interrupted`.
 
-Human-readable output goes to `~/Library/Logs/rella.log` and `~/Library/Logs/rella.err.log`.
+On macOS, human-readable output goes to `~/Library/Logs/rella[.<job>].log` and `rella[.<job>].err.log`; on Linux and Windows it goes to the state directory. `rella logs [--job] [-n N]` tails the last lines of both files without opening them by hand.
 
 ## Development
 
@@ -206,11 +235,11 @@ scripts/bootstrap.sh --kickstart   # build locally, install the agent, run once
 
 ```
 cmd/rella           entry point and command dispatch
-internal/config     TOML config, defaults and validation
+internal/config     TOML config, named jobs, defaults and validation
 internal/tasks      task registry, presets and cleanup implementations
-internal/schedule   launchd plist rendering and agent management
-internal/state      atomic run records and the run lock
-internal/ui         huh forms and status output
+internal/schedule   launchd/systemd/Task Scheduler jobs, trigger rendering, log paths
+internal/state      atomic run records, history, logs and the run lock
+internal/ui         huh forms, status, jobs, doctor, history and logs
 internal/version    version injected by the release workflow
 install.sh          released-binary installer
 scripts/bootstrap.sh  local build and agent install
