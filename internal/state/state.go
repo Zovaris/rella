@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
+	"runtime"
 	"time"
 )
 
@@ -25,6 +25,13 @@ type Run struct {
 func Dir() string {
 	if x := os.Getenv("XDG_STATE_HOME"); x != "" {
 		return filepath.Join(x, "rella")
+	}
+	if runtime.GOOS == "windows" {
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			return filepath.Join(local, "rella")
+		}
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, "AppData", "Local", "rella")
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".local", "state", "rella")
@@ -86,12 +93,12 @@ func Lock() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := acquireLock(f); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("another rella run is in progress: %w", err)
 	}
 	return func() {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		releaseLock(f)
 		f.Close()
 	}, nil
 }
