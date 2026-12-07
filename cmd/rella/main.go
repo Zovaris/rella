@@ -35,6 +35,8 @@ func main() {
 		code = uninstallCmd(os.Args[2:])
 	case "status":
 		code = statusCmd(os.Args[2:])
+	case "doctor":
+		code = doctorCmd(os.Args[2:])
 	case "version":
 		fmt.Println(version.Version)
 	case "update":
@@ -54,8 +56,9 @@ func usage() {
 Usage:
   rella configure              interactive form: preset, tasks, schedule
   rella run [--apply]           run cleanup; config decides dry-run by default
-  rella status                  last run and agent installation
-  rella install                 write and load the launchd agent
+  rella status                  schedule summary and last run
+  rella doctor                  check config, scheduler, binary and tools
+  rella install                 write and load the scheduled job
   rella uninstall               remove the launchd agent
   rella update [--check]         update the binary from the latest release
   rella version                 print the version
@@ -300,11 +303,21 @@ func updateCmd(args []string) int {
 
 func statusCmd(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	ui.Status()
+	ui.Status(*cfgPath)
 	return 0
+}
+
+func doctorCmd(args []string) int {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	return ui.Doctor(*cfgPath)
 }
 
 func installedBinary(home string) string {
