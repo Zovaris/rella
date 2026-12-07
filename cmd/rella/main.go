@@ -1,12 +1,12 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -78,7 +78,7 @@ Usage:
   rella jobs add <name> [flags]        add a job; no flags opens the form
   rella jobs edit <name> [flags]       edit a job; no flags opens the form
   rella jobs rm <name>                 remove a job from config and scheduler
-  rella jobs apply [--file F|-] [--prune] [--json]
+  rella jobs apply [--file F|-] [--prune] [--no-install] [--json]
                                        apply a JSON job definition
   rella pause [--job]                  disable a job without deleting it
   rella resume [--job]                 re-enable a paused job
@@ -97,6 +97,18 @@ For agents:
 Run 'rella <command> -h' for flags.`)
 }
 
+// parsed reports whether flag parsing succeeded and the exit code to use when
+// it did not. Asking for help is a successful exit, not a usage error.
+func parsed(err error) (bool, int) {
+	if err == nil {
+		return true, 0
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		return false, 0
+	}
+	return false, 2
+}
+
 func runCmd(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
@@ -104,8 +116,8 @@ func runCmd(args []string) int {
 	apply := fs.Bool("apply", false, "override dry_run and delete")
 	dryRun := fs.Bool("dry-run", false, "override dry_run and only report")
 	trigger := fs.String("trigger", "manual", "who started the run")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -192,8 +204,8 @@ func configureCmd(args []string) int {
 	older := fs.Int("older-than", -1, "idle threshold in days")
 	apply := fs.Bool("apply", false, "set dry_run = false")
 	dryRun := fs.Bool("dry-run", false, "set dry_run = true")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -202,6 +214,9 @@ func configureCmd(args []string) int {
 	}
 	if *preset == "" && *kind == "" {
 		if err := ui.Configure(*cfgPath, cfg, *jobName); err != nil {
+			if ui.Aborted(err) {
+				return 0
+			}
 			fmt.Println("rella:", err)
 			return 1
 		}
@@ -278,8 +293,20 @@ func editCmd(args []string) int {
 	apply := fs.Bool("apply", false, "set dry_run = false")
 	dryRun := fs.Bool("dry-run", false, "set dry_run = true")
 	noInstall := fs.Bool("no-install", false, "save config without reinstalling")
-	if err := fs.Parse(args); err != nil {
+	flags, positional := splitFlags(fs, args)
+	if ok, code := parsed(fs.Parse(flags)); !ok {
+		return code
+	}
+	if len(positional) > 1 {
+		fmt.Println("rella: usage: rella edit [--job name] [flags]")
 		return 2
+	}
+	if len(positional) == 1 {
+		if *jobName != "" && *jobName != positional[0] {
+			fmt.Printf("rella: conflicting job names %q and %q\n", *jobName, positional[0])
+			return 2
+		}
+		*jobName = positional[0]
 	}
 
 	changes := 0
@@ -297,6 +324,9 @@ func editCmd(args []string) int {
 	}
 	if changes == 0 {
 		if err := ui.Configure(*cfgPath, cfg, *jobName); err != nil {
+			if ui.Aborted(err) {
+				return 0
+			}
 			fmt.Println("rella:", err)
 			return 1
 		}
@@ -375,7 +405,6 @@ func editCmd(args []string) int {
 			return 2
 		}
 		cfg.RemoveJob(oldName)
-		_ = schedule.Current().Uninstall(schedule.LabelFor(oldName))
 	}
 	cfg.UpsertJob(job)
 	if err := config.Save(*cfgPath, cfg); err != nil {
@@ -385,7 +414,15 @@ func editCmd(args []string) int {
 	fmt.Printf("Saved %s (job %s)\n", *cfgPath, job.Name)
 
 	if !*noInstall {
-		return installAndReport(cfg, *cfgPath)
+		if code := installAndReport(cfg, *cfgPath); code != 0 {
+			return code
+		}
+		if job.Name != oldName {
+			if err := schedule.Current().Uninstall(schedule.LabelFor(oldName)); err != nil {
+				fmt.Println("rella:", err)
+				return 1
+			}
+		}
 	}
 	return 0
 }
@@ -401,17 +438,6 @@ func jobsFor(cfg config.Config, name string) ([]config.Job, error) {
 	return []config.Job{job}, nil
 }
 
-func executablePath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(exe); err != nil {
-		return "", err
-	}
-	return exe, nil
-}
-
 func installJobs(jobs []config.Job, binary, cfgPath string) error {
 	sched := schedule.Current()
 	for _, job := range jobs {
@@ -423,7 +449,7 @@ func installJobs(jobs []config.Job, binary, cfgPath string) error {
 }
 
 func installAndReport(cfg config.Config, cfgPath string) int {
-	binary, err := executablePath()
+	binary, err := schedule.BinaryPath()
 	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
@@ -446,8 +472,8 @@ func installCmd(args []string) int {
 	cfgPath := fs.String("config", config.Path(), "config file")
 	jobName := fs.String("job", "", "job to install")
 	kickstart := fs.Bool("kickstart", false, "run once right after installing")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -459,9 +485,10 @@ func installCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 2
 	}
-	binary, err := executablePath()
+	binary, err := schedule.BinaryPath()
 	if err != nil || binary == "" {
-		binary = installedBinary(homeDir())
+		fmt.Println("rella: install the binary first (brew install sthbryan/tap/rella or scripts/install.sh)")
+		return 1
 	}
 	if _, err := os.Stat(binary); err != nil {
 		fmt.Println("rella: install the binary first (brew install sthbryan/tap/rella or scripts/install.sh)")
@@ -497,8 +524,8 @@ func uninstallCmd(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
 	jobName := fs.String("job", "", "job to remove")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -557,8 +584,8 @@ func toggleJobs(command string, args []string, action func(string) error, messag
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
 	jobName := fs.String("job", "", "job to target")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -585,8 +612,8 @@ func toggleJobs(command string, args []string, action func(string) error, messag
 func updateCmd(args []string) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	check := fs.Bool("check", false, "only report the latest version")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	latest, found, err := update.Check(version.Version)
 	if err != nil {
@@ -622,8 +649,8 @@ func statusCmd(args []string) int {
 	cfgPath := fs.String("config", config.Path(), "config file")
 	jobName := fs.String("job", "", "job to show")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	return ui.Status(*cfgPath, *jobName, *asJSON)
 }
@@ -632,8 +659,8 @@ func doctorCmd(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
 	fix := fs.Bool("fix", false, "reinstall jobs with a stale binary or config")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	return ui.Doctor(*cfgPath, *fix)
 }
@@ -644,11 +671,7 @@ func jobsCmd(args []string) int {
 		case "add":
 			return jobsAddCmd(args[1:])
 		case "edit":
-			rest := args[1:]
-			if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-				rest = append([]string{"--job", rest[0]}, rest[1:]...)
-			}
-			return editCmd(rest)
+			return editCmd(args[1:])
 		case "rm":
 			return jobsRmCmd(args[1:])
 		case "apply":
@@ -656,8 +679,8 @@ func jobsCmd(args []string) int {
 		case "manage", "ui":
 			fs := flag.NewFlagSet("jobs manage", flag.ContinueOnError)
 			cfgPath := fs.String("config", config.Path(), "config file")
-			if err := fs.Parse(args[1:]); err != nil {
-				return 2
+			if ok, code := parsed(fs.Parse(args[1:])); !ok {
+				return code
 			}
 			return ui.ManageJobs(*cfgPath)
 		}
@@ -665,8 +688,8 @@ func jobsCmd(args []string) int {
 	fs := flag.NewFlagSet("jobs", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	return ui.Jobs(*cfgPath, *asJSON)
 }
@@ -707,8 +730,8 @@ func jobsApplyCmd(args []string) int {
 	prune := fs.Bool("prune", false, "remove jobs not listed in the JSON")
 	noInstall := fs.Bool("no-install", false, "save config without reinstalling")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		fmt.Println("rella: usage: rella jobs apply [--file F|-] [--prune] [--json]")
@@ -716,8 +739,7 @@ func jobsApplyCmd(args []string) int {
 	}
 	data, err := readApplyInput(*file)
 	if err != nil {
-		fmt.Println("rella:", err)
-		return 1
+		return ui.ApplyFailure(*asJSON, err)
 	}
 	return ui.ApplyJobs(*cfgPath, data, *prune, *noInstall, *asJSON)
 }
@@ -747,8 +769,8 @@ func jobsAddCmd(args []string) int {
 	day := fs.Int("day", 1, "1-31")
 	every := fs.Int("every", 6, "interval in hours for custom")
 	flags, positional := splitFlags(fs, args)
-	if err := fs.Parse(flags); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(flags)); !ok {
+		return code
 	}
 	if len(positional) != 1 {
 		fmt.Println("rella: usage: rella jobs add <name> [flags]")
@@ -772,6 +794,9 @@ func jobsAddCmd(args []string) int {
 	})
 	if changes == 0 {
 		if err := ui.NewJobForm(*cfgPath, cfg, name); err != nil {
+			if ui.Aborted(err) {
+				return 0
+			}
 			fmt.Println("rella:", err)
 			return 1
 		}
@@ -809,7 +834,7 @@ func jobsAddCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	binary, err := executablePath()
+	binary, err := schedule.BinaryPath()
 	if err == nil {
 		if err := installJobs([]config.Job{job}, binary, absCfg); err != nil {
 			fmt.Println("rella:", err)
@@ -826,8 +851,8 @@ func jobsRmCmd(args []string) int {
 	fs := flag.NewFlagSet("jobs rm", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
 	flags, positional := splitFlags(fs, args)
-	if err := fs.Parse(flags); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(flags)); !ok {
+		return code
 	}
 	if len(positional) != 1 {
 		fmt.Println("rella: usage: rella jobs rm <name>")
@@ -864,8 +889,8 @@ func historyCmd(args []string) int {
 	fs := flag.NewFlagSet("history", flag.ContinueOnError)
 	n := fs.Int("n", 10, "number of runs to show")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	return ui.History(*n, *asJSON)
 }
@@ -874,39 +899,10 @@ func logsCmd(args []string) int {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
 	jobName := fs.String("job", "", "job to show logs for")
 	n := fs.Int("n", 20, "number of lines per log")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if ok, code := parsed(fs.Parse(args)); !ok {
+		return code
 	}
 	return ui.Logs(*jobName, *n)
-}
-
-func homeDir() string {
-	home, _ := os.UserHomeDir()
-	return home
-}
-
-func installedBinary(home string) string {
-	// Schedule the binary that is actually running, so a brew install points
-	// at the brew binary instead of a stale ~/.local/bin copy.
-	if exe, err := os.Executable(); err == nil {
-		if _, err := os.Stat(exe); err == nil {
-			return exe
-		}
-	}
-	if runtime.GOOS == "windows" {
-		candidates := []string{}
-		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			candidates = append(candidates, filepath.Join(local, "rella", "bin", "rella.exe"))
-		}
-		candidates = append(candidates, filepath.Join(home, ".local", "bin", "rella.exe"))
-		for _, p := range candidates {
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-		return candidates[len(candidates)-1]
-	}
-	return filepath.Join(home, ".local", "bin", "rella")
 }
 
 func selectedMap(ids []string) map[string]bool {

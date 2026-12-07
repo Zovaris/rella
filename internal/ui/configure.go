@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -10,6 +11,11 @@ import (
 	"rella/internal/state"
 	"rella/internal/tasks"
 )
+
+// Aborted reports whether an interactive form was cancelled by the user.
+func Aborted(err error) bool {
+	return errors.Is(err, huh.ErrUserAborted)
+}
 
 // Configure runs the form wizard for one job and writes the config file.
 func Configure(path string, cfg config.Config, jobName string) error {
