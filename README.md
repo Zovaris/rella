@@ -95,12 +95,15 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 | `rella run [--apply\|--dry-run]` | Run cleanup; the config decides whether files are deleted |
 | `rella status` | Schedule summary: trigger, countdown to the next run, last result and details |
 | `rella doctor` | Check binary, config, state, scheduler, scheduled job and cleanup tools |
-| `rella install [--kickstart]` | Write and load the scheduled job |
+| `rella jobs` | List rella jobs with state, trigger, countdown and last result |
+| `rella pause` | Disable the job without deleting it (persists across reboots) |
+| `rella resume` | Re-enable a paused job |
+| `rella install [--kickstart]` | Write and load the scheduled job, also re-enables a paused job |
 | `rella uninstall` | Remove the scheduled job |
 | `rella update [--check]` | Update the binary from the latest GitHub release |
 | `rella version` | Print the version |
 
-Run `rella <command> -h` for the flags. `status` and `doctor` both accept `--config`.
+Run `rella <command> -h` for the flags. `status`, `doctor` and `jobs` accept `--config`.
 
 ## Status and doctor
 
@@ -139,6 +142,28 @@ rella doctor
 ```
 
 Warnings still exit 0; a failed check exits 1. Running `doctor` with `go run` reports a `job binary` failure because the temporary build is not the scheduled binary — run the installed binary instead.
+
+## Jobs and pausing
+
+`rella jobs` lists every rella job the platform scheduler knows about:
+
+```
+rella jobs
+
+  JOB                SCHEDULER           STATE    SCHEDULE             NEXT           LAST RUN
+  dev.bryan.rella    launchd agent       active   daily at 22:00       in 1h 14m      success · 29m ago
+
+  1 job(s) · 'rella pause' disables, 'rella resume' re-enables
+```
+
+`STATE` is `active`, `paused` or `not loaded`. Pausing keeps the config, the plist/unit/task and the last-run history. It uses `launchctl disable` on macOS, `systemctl --user disable --now` on Linux and `schtasks /Change /DISABLE` on Windows, so it survives a reboot. `rella resume` reverses it, and `rella install` also clears a paused state.
+
+```bash
+rella pause     # stop running the job; nothing is deleted
+rella resume    # run it on its normal schedule again
+```
+
+`rella uninstall` is the destructive option: it removes the job entirely.
 
 ## Configuration
 
