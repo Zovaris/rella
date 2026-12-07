@@ -79,6 +79,8 @@ func Doctor(cfgPath string) int {
 		add("warn", "scheduler", sched.Describe()+" not installed · manual runs still work")
 	case inspectErr != nil:
 		add("warn", "scheduler", sched.Describe()+" installed · "+inspectErr.Error())
+	case info.Paused:
+		add("warn", "scheduler", sched.Describe()+" · paused (run 'rella resume')")
 	case info.Loaded:
 		add("ok", "scheduler", sched.Describe()+" · installed, loaded")
 	default:

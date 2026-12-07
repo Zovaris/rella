@@ -37,6 +37,12 @@ func main() {
 		code = statusCmd(os.Args[2:])
 	case "doctor":
 		code = doctorCmd(os.Args[2:])
+	case "jobs":
+		code = jobsCmd(os.Args[2:])
+	case "pause":
+		code = pauseCmd(os.Args[2:])
+	case "resume":
+		code = resumeCmd(os.Args[2:])
 	case "version":
 		fmt.Println(version.Version)
 	case "update":
@@ -58,8 +64,11 @@ Usage:
   rella run [--apply]           run cleanup; config decides dry-run by default
   rella status                  schedule summary and last run
   rella doctor                  check config, scheduler, binary and tools
+  rella jobs                    list scheduled jobs and their state
+  rella pause                   disable the job without deleting it
+  rella resume                  re-enable a paused job
   rella install                 write and load the scheduled job
-  rella uninstall               remove the launchd agent
+  rella uninstall               remove the scheduled job
   rella update [--check]         update the binary from the latest release
   rella version                 print the version
 
@@ -318,6 +327,41 @@ func doctorCmd(args []string) int {
 		return 2
 	}
 	return ui.Doctor(*cfgPath)
+}
+
+func jobsCmd(args []string) int {
+	fs := flag.NewFlagSet("jobs", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.Path(), "config file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	return ui.Jobs(*cfgPath)
+}
+
+func pauseCmd(args []string) int {
+	fs := flag.NewFlagSet("pause", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := schedule.Current().Pause(); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Println("Job paused; run 'rella resume' to re-enable it")
+	return 0
+}
+
+func resumeCmd(args []string) int {
+	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := schedule.Current().Resume(); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Println("Job resumed")
+	return 0
 }
 
 func installedBinary(home string) string {

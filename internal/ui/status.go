@@ -27,6 +27,8 @@ func Status(cfgPath string) {
 		platform += " · not installed (run 'rella install')"
 	case inspectErr != nil:
 		platform += " · installed (inspect failed: " + inspectErr.Error() + ")"
+	case info.Paused:
+		platform += " · paused (run 'rella resume')"
 	case info.Loaded:
 		platform += " · installed, loaded"
 	default:
@@ -47,6 +49,8 @@ func Status(cfgPath string) {
 		}
 		next, err := schedule.Next(cfg.Schedule, base)
 		switch {
+		case info.Paused:
+			fmt.Printf("  %-12s — paused (run 'rella resume')\n", "Next")
 		case err != nil:
 			fmt.Printf("  %-12s unknown (%v)\n", "Next", err)
 		case cfg.Schedule.Kind == "custom":
