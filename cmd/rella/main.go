@@ -12,6 +12,7 @@ import (
 	"rella/internal/state"
 	"rella/internal/tasks"
 	"rella/internal/ui"
+	"rella/internal/version"
 )
 
 func main() {
@@ -27,8 +28,14 @@ func main() {
 		code = configureCmd(os.Args[2:])
 	case "install":
 		code = installCmd(os.Args[2:])
+	case "uninstall":
+		code = uninstallCmd(os.Args[2:])
 	case "status":
 		code = statusCmd(os.Args[2:])
+	case "version":
+		fmt.Println(version.Version)
+	case "help", "-h", "--help":
+		usage()
 	default:
 		usage()
 		code = 2
@@ -44,7 +51,8 @@ Usage:
   rella run [--apply]           run cleanup; config decides dry-run by default
   rella status                  last run and agent installation
   rella install                 write and load the launchd agent
-  rella install --uninstall     remove the agent
+  rella uninstall               remove the launchd agent
+  rella version                 print the version
 
 Run 'rella <command> -h' for flags.`)
 }
@@ -199,18 +207,9 @@ func configureCmd(args []string) int {
 func installCmd(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
-	uninstall := fs.Bool("uninstall", false, "remove the launchd agent")
 	kickstart := fs.Bool("kickstart", false, "run once right after installing")
 	if err := fs.Parse(args); err != nil {
 		return 2
-	}
-	if *uninstall {
-		if err := schedule.Uninstall(); err != nil {
-			fmt.Println("rella:", err)
-			return 1
-		}
-		fmt.Println("Agent removed")
-		return 0
 	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -241,6 +240,19 @@ func installCmd(args []string) int {
 		}
 		fmt.Println("Test run started; check 'rella status'")
 	}
+	return 0
+}
+
+func uninstallCmd(args []string) int {
+	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := schedule.Uninstall(); err != nil {
+		fmt.Println("rella:", err)
+		return 1
+	}
+	fmt.Println("Agent removed")
 	return 0
 }
 
