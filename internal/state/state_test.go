@@ -32,6 +32,26 @@ func TestWriteAndLoad(t *testing.T) {
 	}
 }
 
+func TestHistoryRolling(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for i := 0; i < 4; i++ {
+		r := Run{Status: "success", Job: "job" + string(rune('a'+i))}
+		if err := AppendHistory(r, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := LoadHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("history has %d runs, want 3", len(got))
+	}
+	if got[0].Job != "jobd" || got[2].Job != "jobb" {
+		t.Fatalf("history order is wrong: %+v", got)
+	}
+}
+
 func TestStaleRunningBecomesInterrupted(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	old := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)

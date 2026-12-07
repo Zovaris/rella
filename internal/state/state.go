@@ -16,6 +16,7 @@ type Run struct {
 	Status     string   `json:"status"` // running | success | failure | interrupted
 	DryRun     bool     `json:"dry_run"`
 	Trigger    string   `json:"trigger"`
+	Job        string   `json:"job,omitempty"`
 	FreedBytes int64    `json:"freed_bytes"`
 	Tasks      []string `json:"tasks"`
 	Errors     []string `json:"errors"`
@@ -39,6 +40,54 @@ func Dir() string {
 
 func Path() string {
 	return filepath.Join(Dir(), "last-run.json")
+}
+
+// HistoryPath is the rolling record of recent runs.
+func HistoryPath() string {
+	return filepath.Join(Dir(), "history.json")
+}
+
+// AppendHistory stores r as the newest run, keeping at most limit entries.
+func AppendHistory(r Run, limit int) error {
+	history, _ := LoadHistory()
+	history = append([]Run{r}, history...)
+	if limit > 0 && len(history) > limit {
+		history = history[:limit]
+	}
+	b, err := json.MarshalIndent(history, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := Dir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "history-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), HistoryPath())
+}
+
+// LoadHistory returns newest runs first.
+func LoadHistory() ([]Run, error) {
+	b, err := os.ReadFile(HistoryPath())
+	if err != nil {
+		return nil, err
+	}
+	var runs []Run
+	if err := json.Unmarshal(b, &runs); err != nil {
+		return nil, err
+	}
+	return runs, nil
 }
 
 func Write(r Run) error {
