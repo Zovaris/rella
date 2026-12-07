@@ -24,6 +24,7 @@ type Preset struct {
 
 var Presets = []Preset{
 	{Name: "all", Description: "All cleanup tasks", Tasks: KnownIDs()},
+	{Name: "go-rust", Description: "Go and Rust caches", Tasks: []string{"go", "rust"}},
 	{Name: "rust", Description: "Rust cache only", Tasks: []string{"rust"}},
 	{Name: "go", Description: "Go build cache only", Tasks: []string{"go"}},
 	{Name: "quick", Description: "Go, Homebrew and pnpm", Tasks: []string{"go", "brew", "pnpm"}},
