@@ -12,6 +12,7 @@ VERSION="${RELLA_VERSION:-latest}"
 case "$(uname -s)" in
     Darwin*) OS="macos" ;;
     Linux*)  OS="linux" ;;
+    CYGWIN*|MINGW*|MSYS*) OS="windows" ;;
     *) echo "rella: unsupported operating system: $(uname -s)" >&2; exit 1 ;;
 esac
 
@@ -21,7 +22,13 @@ case "$(uname -m)" in
     *) echo "rella: unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-ASSET="${BINARY}-${OS}-${ARCH}"
+if [ "$OS" = "windows" ]; then
+    EXT=".exe"
+else
+    EXT=""
+fi
+
+ASSET="${BINARY}-${OS}-${ARCH}${EXT}"
 BASE="https://github.com/${REPO}/releases/${VERSION}/download"
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -44,11 +51,11 @@ echo "Checksum verified."
 
 chmod +x "${TMPDIR}/${ASSET}"
 mkdir -p "$INSTALL_DIR"
-mv "${TMPDIR}/${ASSET}" "${INSTALL_DIR}/${BINARY}"
+mv "${TMPDIR}/${ASSET}" "${INSTALL_DIR}/${BINARY}${EXT}"
 
 if [ "$OS" = "macos" ]; then
-    xattr -d com.apple.quarantine "${INSTALL_DIR}/${BINARY}" 2>/dev/null || true
+    xattr -d com.apple.quarantine "${INSTALL_DIR}/${BINARY}${EXT}" 2>/dev/null || true
 fi
 
-echo "Installed ${BINARY} to ${INSTALL_DIR}/${BINARY}"
+echo "Installed ${BINARY}${EXT} to ${INSTALL_DIR}/${BINARY}${EXT}"
 echo "Next: rella configure, then rella install to schedule it."
