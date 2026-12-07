@@ -4,9 +4,11 @@ package schedule
 
 import (
 	"fmt"
+	"html"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 
 	"rella/internal/config"
 )
@@ -64,6 +66,26 @@ func (macScheduler) Kickstart() error {
 func (macScheduler) Installed() bool {
 	_, err := os.Stat(plistPath())
 	return err == nil
+}
+
+func (macScheduler) Inspect() (JobInfo, error) {
+	info := JobInfo{}
+	b, err := os.ReadFile(plistPath())
+	if err != nil {
+		return info, err
+	}
+	if m := regexp.MustCompile(`(?s)<key>ProgramArguments</key>\s*<array>(.*?)</array>`).FindSubmatch(b); m != nil {
+		args := regexp.MustCompile(`(?s)<string>(.*?)</string>`).FindAllSubmatch(m[1], -1)
+		if len(args) > 0 {
+			info.Binary = html.UnescapeString(string(args[0][1]))
+		}
+		if len(args) > 3 {
+			info.ConfigPath = html.UnescapeString(string(args[3][1]))
+		}
+	}
+	_, err = exec.Command("launchctl", "print", guiDomain()+"/"+Label).CombinedOutput()
+	info.Loaded = err == nil
+	return info, nil
 }
 
 func (macScheduler) Describe() string { return "launchd agent" }

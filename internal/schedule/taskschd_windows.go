@@ -68,4 +68,8 @@ func (windowsScheduler) Installed() bool {
 	return err == nil
 }
 
+func (windowsScheduler) Inspect() (JobInfo, error) {
+	return JobInfo{Loaded: windowsScheduler{}.Installed()}, nil
+}
+
 func (windowsScheduler) Describe() string { return "Windows Task Scheduler" }

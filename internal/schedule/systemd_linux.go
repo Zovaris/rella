@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"rella/internal/config"
@@ -119,6 +120,21 @@ func (linuxScheduler) Kickstart() error {
 func (linuxScheduler) Installed() bool {
 	_, err := os.Stat(filepath.Join(systemdDir(), "rella.timer"))
 	return err == nil
+}
+
+func (linuxScheduler) Inspect() (JobInfo, error) {
+	info := JobInfo{}
+	b, err := os.ReadFile(filepath.Join(systemdDir(), "rella.service"))
+	if err != nil {
+		return info, err
+	}
+	if m := regexp.MustCompile(`(?m)^ExecStart="([^"]+)" run --config "([^"]+)"`).FindSubmatch(b); m != nil {
+		info.Binary = strings.ReplaceAll(string(m[1]), "%%", "%")
+		info.ConfigPath = strings.ReplaceAll(string(m[2]), "%%", "%")
+	}
+	out, err := exec.Command("systemctl", "--user", "is-active", "rella.timer").CombinedOutput()
+	info.Loaded = err == nil && strings.TrimSpace(string(out)) == "active"
+	return info, nil
 }
 
 func (linuxScheduler) Describe() string { return "systemd user timer" }
