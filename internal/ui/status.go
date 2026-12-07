@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"os"
 
 	"rella/internal/config"
 	"rella/internal/schedule"
@@ -15,10 +14,10 @@ func Status() {
 	if err == nil {
 		fmt.Printf("Schedule: %s at %02d:%02d\n", cfg.Schedule.Kind, cfg.Schedule.Hour, cfg.Schedule.Minute)
 	}
-	path := schedule.PlistPath()
-	if _, err := os.Stat(path); err == nil {
-		fmt.Printf("Agent: installed (%s)\n", path)
+	sched := schedule.Current()
+	if sched.Installed() {
+		fmt.Printf("Agent: installed with %s\n", sched.Describe())
 	} else {
-		fmt.Println("Agent: not installed — run 'rella install'")
+		fmt.Printf("Agent: not installed — run 'rella install' (%s)\n", sched.Describe())
 	}
 }

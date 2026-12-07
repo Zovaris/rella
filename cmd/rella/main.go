@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"rella/internal/config"
@@ -217,7 +218,7 @@ func installCmd(args []string) int {
 		return 1
 	}
 	home, _ := os.UserHomeDir()
-	binary := filepath.Join(home, ".local", "bin", "rella")
+	binary := installedBinary(home)
 	if _, err := os.Stat(binary); err != nil {
 		fmt.Println("rella: build the binary first with scripts/install.sh")
 		return 1
@@ -227,14 +228,15 @@ func installCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	if err := schedule.Install(cfg, binary, absCfg); err != nil {
+	sched := schedule.Current()
+	if err := sched.Install(cfg, binary, absCfg); err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Printf("Agent installed: %s\n", schedule.PlistPath())
+	fmt.Printf("Scheduled with %s\n", sched.Describe())
 	fmt.Printf("Schedule: %s | dry_run: %t | tasks: %v\n", cfg.Schedule.Kind, cfg.DryRun, cfg.Tasks)
 	if *kickstart {
-		if err := schedule.Kickstart(); err != nil {
+		if err := sched.Kickstart(); err != nil {
 			fmt.Println("rella:", err)
 			return 1
 		}
@@ -248,11 +250,11 @@ func uninstallCmd(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := schedule.Uninstall(); err != nil {
+	if err := schedule.Current().Uninstall(); err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	fmt.Println("Agent removed")
+	fmt.Println("Schedule removed")
 	return 0
 }
 
@@ -263,6 +265,23 @@ func statusCmd(args []string) int {
 	}
 	ui.Status()
 	return 0
+}
+
+func installedBinary(home string) string {
+	if runtime.GOOS == "windows" {
+		candidates := []string{}
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			candidates = append(candidates, filepath.Join(local, "rella", "bin", "rella.exe"))
+		}
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", "rella.exe"))
+		for _, p := range candidates {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		return candidates[len(candidates)-1]
+	}
+	return filepath.Join(home, ".local", "bin", "rella")
 }
 
 func selectedMap(ids []string) map[string]bool {
