@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"rella/internal/config"
@@ -224,7 +225,7 @@ func installCmd(args []string) int {
 	home, _ := os.UserHomeDir()
 	binary := installedBinary(home)
 	if _, err := os.Stat(binary); err != nil {
-		fmt.Println("rella: build the binary first with scripts/install.sh")
+		fmt.Println("rella: install the binary first (brew install sthbryan/tap/rella or scripts/install.sh)")
 		return 1
 	}
 	absCfg, err := filepath.Abs(*cfgPath)
@@ -277,6 +278,13 @@ func updateCmd(args []string) int {
 		fmt.Printf("Current: %s | Latest: %s\n", version.Version, latest)
 		return 0
 	}
+	// Replacing a brew symlink would desync Homebrew's file list.
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil && strings.Contains(real, "/Cellar/") {
+			fmt.Println("rella: installed with Homebrew; use 'brew upgrade sthbryan/tap/rella' instead")
+			return 0
+		}
+	}
 	if !found {
 		fmt.Printf("Already up to date: %s\n", latest)
 		return 0
@@ -300,6 +308,13 @@ func statusCmd(args []string) int {
 }
 
 func installedBinary(home string) string {
+	// Schedule the binary that is actually running, so a brew install points
+	// at the brew binary instead of a stale ~/.local/bin copy.
+	if exe, err := os.Executable(); err == nil {
+		if _, err := os.Stat(exe); err == nil {
+			return exe
+		}
+	}
 	if runtime.GOOS == "windows" {
 		candidates := []string{}
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
