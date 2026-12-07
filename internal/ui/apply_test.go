@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"reflect"
 	"testing"
 
 	"rella/internal/config"
@@ -65,6 +66,23 @@ func TestParseApplyRejectsInvalidInput(t *testing.T) {
 		if _, _, err := parseApply([]byte(data), base, false); err == nil {
 			t.Errorf("expected error for %s", data)
 		}
+	}
+}
+
+func TestParseApplyDoesNotMutateBase(t *testing.T) {
+	base := config.Default()
+	before := append([]config.Job(nil), base.Jobs...)
+	data := []byte(`{"jobs":[{"name":"default","tasks":["rust"]}]}`)
+	next, _, err := parseApply(data, base, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(base.Jobs, before) {
+		t.Fatal("parseApply mutated the base config")
+	}
+	job, _ := next.JobByName("default")
+	if !reflect.DeepEqual(job.Tasks, []string{"rust"}) {
+		t.Fatalf("new config was not updated: %+v", job.Tasks)
 	}
 }
 
