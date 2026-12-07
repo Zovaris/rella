@@ -10,7 +10,7 @@ A small Go tool that cleans Go, Rust, Node, Homebrew and pnpm caches on a schedu
 [![Release](https://img.shields.io/github/v/release/Zovaris/rella?style=flat-square)](https://github.com/Zovaris/rella/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Configuration](#configuration) · [Development](#development)
+[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Status and doctor](#status-and-doctor) · [Configuration](#configuration) · [Development](#development)
 
 </div>
 
@@ -51,7 +51,8 @@ The script downloads the binary for your OS and architecture, verifies it agains
 ```bash
 rella configure            # pick a preset, a schedule and the idle threshold
 rella install --kickstart  # write the launchd agent and run once
-rella status               # last run, result and agent state
+rella status               # schedule summary, next run and last result
+rella doctor               # verify config, scheduler, binary and tools
 ```
 
 The form shows the last run first. Choose `rust` and you only choose when it runs; choose `custom` to pick tasks yourself. Press `Esc` or `Ctrl+C` to leave the form without saving.
@@ -71,7 +72,7 @@ Non-interactive configuration writes the same TOML file and skips the form.
 | Linux | `~/.config/systemd/user/rella.service` and `rella.timer` (systemd user) |
 | Windows | A scheduled task named `rella` (Task Scheduler) |
 
-`daily`, `weekly`, `monthly` and `custom` (every N hours) map to the native trigger on each platform. `rella uninstall` removes the job; `rella status` reports which scheduler is installed.
+`daily`, `weekly`, `monthly` and `custom` (every N hours) map to the native trigger on each platform. `rella uninstall` removes the job; `rella status` shows the trigger, the countdown to the next run and the last result.
 
 ## Presets
 
@@ -92,13 +93,52 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 |---|---|
 | `rella configure` | Interactive preset, task and schedule form |
 | `rella run [--apply\|--dry-run]` | Run cleanup; the config decides whether files are deleted |
-| `rella status` | Last run and agent installation |
-| `rella install [--kickstart]` | Write and load the launchd agent |
+| `rella status` | Schedule summary: trigger, countdown to the next run, last result and details |
+| `rella doctor` | Check binary, config, state, scheduler, scheduled job and cleanup tools |
+| `rella install [--kickstart]` | Write and load the scheduled job |
 | `rella uninstall` | Remove the scheduled job |
 | `rella update [--check]` | Update the binary from the latest GitHub release |
 | `rella version` | Print the version |
 
-Run `rella <command> -h` for the flags.
+Run `rella <command> -h` for the flags. `status` and `doctor` both accept `--config`.
+
+## Status and doctor
+
+`status` answers "what is scheduled and how did it go":
+
+```
+rella status
+
+  Scheduler    launchd agent · installed, loaded
+  Job          dev.bryan.rella
+  Runs         daily at 22:00
+  Next         in 1h 32m (Sun 06 Dec 22:00)
+  Last run     2026-12-07T02:15:39Z · success · 11m ago
+               tasks go, rust · freed 0 B · trigger launchd
+  Config       ~/.config/rella/config.toml
+  Binary       /opt/homebrew/bin/rella
+  Scope        root ~/Codes · idle 30d · live cleanup
+```
+
+The next-run time is computed in local time from the config. For `custom` schedules it is an estimate based on the last activation, because launchd counts the interval from when the job last ran.
+
+`doctor` answers "is everything actually working?" — it checks the running binary, config validity, the last run, the scheduler's loaded state, whether the scheduled binary and config still match, the tools required by your enabled tasks, and that the config/state directories are writable:
+
+```
+rella doctor
+
+  ok    binary      /opt/homebrew/bin/rella · 0.1.0
+  ok    config      ~/.config/rella/config.toml · valid
+  ok    state       last run success · 11m ago
+  ok    scheduler   launchd agent · installed, loaded
+  ok    job binary  /opt/homebrew/bin/rella · matches
+  warn  tools       cargo (rust) not found · task will be skipped
+  ok    paths       config and state directories writable
+
+  6 ok · 1 warning · 0 failed
+```
+
+Warnings still exit 0; a failed check exits 1. Running `doctor` with `go run` reports a `job binary` failure because the temporary build is not the scheduled binary — run the installed binary instead.
 
 ## Configuration
 
