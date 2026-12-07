@@ -10,7 +10,7 @@ A small Go tool that cleans Go, Rust, Node, Homebrew and pnpm caches on a schedu
 [![Release](https://img.shields.io/github/v/release/Zovaris/rella?style=flat-square)](https://github.com/Zovaris/rella/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Status, jobs and doctor](#status-jobs-and-doctor) · [Configuration](#configuration) · [Development](#development)
+[Install](#install) · [Quick start](#quick-start) · [Scheduling](#scheduling) · [Presets](#presets) · [Commands](#commands) · [Status, jobs and doctor](#status-jobs-and-doctor) · [Jobs and pausing](#jobs-and-pausing) · [For agents](#for-agents) · [Configuration](#configuration) · [Development](#development)
 
 </div>
 
@@ -54,6 +54,7 @@ rella install --kickstart  # write the launchd agent and run once
 rella status               # schedule summary, next run and last result
 rella doctor               # verify config, scheduler, binary and tools
 rella jobs add weekend --preset rust --schedule weekly --weekday 6 --hour 9
+rella jobs manage          # interactive menu for jobs
 rella history              # recent runs and their results
 ```
 
@@ -99,9 +100,11 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 | `rella status [--json] [--job]` | Schedule summary: trigger, countdown to the next run, last result and details |
 | `rella doctor [--fix]` | Check binary, config, state, scheduler, jobs and cleanup tools; `--fix` reinstalls stale jobs |
 | `rella jobs` | List rella jobs with state, trigger, countdown and last result |
-| `rella jobs add <name>` | Add a named job and schedule it |
-| `rella jobs edit <name>` | Edit a named job (`rella jobs edit <name> --hour 10`) |
+| `rella jobs manage` | Interactive menu: add, edit, remove, pause, resume and list jobs |
+| `rella jobs add <name> [flags]` | Add a named job and schedule it; with no flags it opens the form |
+| `rella jobs edit <name> [flags]` | Edit a named job (`rella jobs edit <name> --hour 10`); with no flags it opens the form |
 | `rella jobs rm <name>` | Remove a named job from the config and from the scheduler |
+| `rella jobs apply [--file F\|-] [--prune] [--json]` | Apply a JSON job definition, save and reinstall in one call |
 | `rella pause [--job]` | Disable a job without deleting it (persists across reboots) |
 | `rella resume [--job]` | Re-enable a paused job |
 | `rella install [--job] [--kickstart]` | Write and load the scheduled job(s), also re-enables paused jobs |
@@ -111,7 +114,7 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 | `rella update [--check]` | Update the binary from the latest GitHub release |
 | `rella version` | Print the version |
 
-Run `rella <command> -h` for the flags. `status`, `doctor`, `jobs`, `configure`, `install`, `uninstall`, `pause` and `resume` accept `--config`; commands that take a job accept `--job`.
+Run `rella <command> -h` for the flags. `status`, `doctor`, `jobs`, `configure`, `edit`, `install`, `uninstall`, `pause` and `resume` accept `--config`; commands that take a job accept `--job`. `jobs apply` reads the JSON document from stdin when `--file` is omitted, and prints its result as JSON with `--json`.
 
 ## Status, jobs and doctor
 
@@ -138,7 +141,7 @@ The next-run time is computed in local time from the config. For `custom` schedu
 ```
 rella doctor
 
-  ok    binary             /opt/homebrew/bin/rella · 0.2.0
+  ok    binary             /opt/homebrew/bin/rella · 0.3.0
   ok    config             ~/.config/rella/config.toml · valid · 1 job(s)
   ok    state              last run success · 11m ago
   ok    job default        launchd agent · installed, loaded
@@ -174,6 +177,8 @@ rella jobs rm weekend                       # remove from config and scheduler
 
 `rella edit` accepts the same flags as the non-interactive `configure` (`--preset`, `--tasks go,rust`, `--schedule`, `--hour`, `--minute`, `--weekday`, `--day`, `--every`, `--root`, `--older-than`, `--apply`, `--dry-run`, `--name` to rename). It reinstalls every configured job so the scheduler can never drift from the config; use `--no-install` to only save the file.
 
+For a keyboard-driven flow, `rella jobs manage` opens a menu to add, edit, remove, pause, resume and list jobs. `rella jobs add <name>` and `rella jobs edit <name>` also open the same form when you give them no flags. `Esc` or `Ctrl+C` leaves any form without saving.
+
 Pausing keeps the config, the plist/unit/task and the run history. It uses `launchctl disable` on macOS, `systemctl --user disable --now` on Linux and `schtasks /Change /DISABLE` on Windows, so it survives a reboot. `rella resume` reverses it, and `rella install` also clears a paused state. `rella uninstall` is the destructive option: it removes the scheduled job without touching the config.
 
 ```bash
@@ -181,6 +186,57 @@ rella pause --job weekend
 rella resume --job weekend
 rella pause                  # all configured jobs
 ```
+
+## For agents
+
+`rella jobs apply` is the declarative entry point: one call validates the jobs, saves the config and reinstalls them. It never prompts, so it works from a file or a pipe:
+
+```bash
+rella jobs apply --file jobs.json --json
+cat jobs.json | rella jobs apply --json
+```
+
+```json
+{
+  "root": "/Users/me/Codes",
+  "older_than_days": 30,
+  "dry_run": false,
+  "modcache": false,
+  "jobs": [
+    {
+      "name": "default",
+      "tasks": ["go", "rust"],
+      "schedule": { "kind": "daily", "hour": 22 }
+    },
+    {
+      "name": "weekend",
+      "tasks": ["rust"],
+      "schedule": { "kind": "weekly", "weekday": 6, "hour": 9 }
+    }
+  ]
+}
+```
+
+Only `jobs` is required. Omitted global settings keep their current value; omitted schedule fields use the defaults (`daily`, 03:00, weekday 6, day 1, every 6 hours). Names must be lowercase letters, digits, `-` or `_`; unknown fields, unknown tasks and invalid values are rejected. `--prune` removes jobs that are not in the document; without it, the listed jobs are upserted and the rest are left alone. `--no-install` only saves the file.
+
+The JSON result has a stable shape:
+
+```json
+{
+  "ok": true,
+  "config": "~/.config/rella/config.toml",
+  "scheduler": "launchd agent",
+  "root": "~/Codes",
+  "older_than_days": 30,
+  "dry_run": false,
+  "modcache": false,
+  "jobs": [
+    { "name": "default", "label": "dev.bryan.rella", "runs": "daily at 22:00", "status": "installed" }
+  ]
+}
+```
+
+`ok` is `false` and the exit code is `1` on any validation or install error. Exit codes are consistent across commands: `0` success, `1` failure, `2` invalid usage. For read-only checks, `status --json`, `jobs --json` and `history --json` expose the same fields as their text output. Point any command at an isolated config with `RELLA_CONFIG=/tmp/rella-test.toml` to try changes without touching the real one.
 
 ## Configuration
 
@@ -239,7 +295,7 @@ internal/config     TOML config, named jobs, defaults and validation
 internal/tasks      task registry, presets and cleanup implementations
 internal/schedule   launchd/systemd/Task Scheduler jobs, trigger rendering, log paths
 internal/state      atomic run records, history, logs and the run lock
-internal/ui         huh forms, status, jobs, doctor, history and logs
+internal/ui         huh forms, job menu, apply, status, jobs, doctor, history and logs
 internal/version    version injected by the release workflow
 install.sh          released-binary installer
 scripts/bootstrap.sh  local build and agent install
