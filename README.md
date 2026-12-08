@@ -236,7 +236,7 @@ The JSON result has a stable shape:
 }
 ```
 
-`ok` is `false` and the exit code is `1` on any validation or install error; in that case the config is left untouched and the scheduler may need `rella doctor --fix`. `removed` lists jobs removed from the config, `uninstalled` lists those actually removed from the scheduler (empty with `--no-install`). Exit codes are consistent across commands: `0` success, `1` failure (including invalid input), `2` invalid command usage. For read-only checks, `status --json`, `jobs --json` and `history --json` expose the same fields as their text output. Point any command at an isolated config with `RELLA_CONFIG=/tmp/rella-test.toml` to try changes without touching the real one.
+`ok` is `false` and the exit code is `1` on any validation, scheduler or save error. If a scheduler operation or the save fails, Rella attempts to undo the scheduler changes and reports any errors during recovery. `removed` lists jobs removed from the config, `uninstalled` lists those actually removed from the scheduler (empty with `--no-install`). Exit codes are consistent across commands: `0` success, `1` failure (including invalid input), `2` invalid command usage. For read-only checks, `status --json`, `jobs --json` and `history --json` expose the same fields as their text output. Point any command at an isolated config with `RELLA_CONFIG=/tmp/rella-test.toml` to try changes without touching the real one.
 
 ## Configuration
 

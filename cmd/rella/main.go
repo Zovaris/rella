@@ -872,12 +872,12 @@ func jobsRmCmd(args []string) int {
 		fmt.Printf("rella: unknown job %q\n", name)
 		return 2
 	}
-	if err := schedule.Current().Uninstall(schedule.LabelFor(name)); err != nil {
-		fmt.Println("rella:", err)
-		return 1
-	}
+	base := cfg
+	cfg.Jobs = append([]config.Job(nil), base.Jobs...)
 	cfg.RemoveJob(name)
-	if err := config.Save(*cfgPath, cfg); err != nil {
+	if err := schedule.SyncJobs(schedule.Current(), *cfgPath, "", base, nil, []string{name}, func() error {
+		return config.Save(*cfgPath, cfg)
+	}); err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}

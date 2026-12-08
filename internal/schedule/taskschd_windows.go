@@ -3,7 +3,10 @@
 package schedule
 
 import (
+	"encoding/csv"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -54,8 +57,44 @@ func (windowsScheduler) Install(spec JobSpec) error {
 }
 
 func (windowsScheduler) Uninstall(label string) error {
-	schtasks("/Delete", "/TN", label, "/F") // ignore: the task may not exist
+	return uninstallWindowsTask(label, schtasks)
+}
+
+func uninstallWindowsTask(label string, run func(...string) ([]byte, error)) error {
+	out, err := run("/Delete", "/TN", label, "/F")
+	if err == nil {
+		return nil
+	}
+	deleteErr := fmt.Errorf("schtasks delete: %w: %s", err, strings.TrimSpace(string(out)))
+	exists, err := windowsTaskExists(label, run)
+	if err != nil {
+		return errors.Join(deleteErr, err)
+	}
+	if exists {
+		return deleteErr
+	}
 	return nil
+}
+
+func windowsTaskExists(label string, run func(...string) ([]byte, error)) (bool, error) {
+	out, err := run("/Query", "/FO", "CSV", "/NH")
+	if err != nil {
+		return false, fmt.Errorf("schtasks query: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	rows := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(out), "\uFEFF")))
+	rows.FieldsPerRecord = 3
+	for {
+		row, err := rows.Read()
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("parse schtasks query: %w", err)
+		}
+		if strings.EqualFold(strings.TrimPrefix(row[0], `\`), label) {
+			return true, nil
+		}
+	}
 }
 
 func (windowsScheduler) Kickstart(label string) error {
@@ -73,7 +112,14 @@ func (windowsScheduler) Installed(label string) bool {
 
 func (windowsScheduler) Inspect(label string) (JobInfo, error) {
 	if !Current().Installed(label) {
-		return JobInfo{}, os.ErrNotExist
+		exists, err := windowsTaskExists(label, schtasks)
+		if err != nil {
+			return JobInfo{}, err
+		}
+		if !exists {
+			return JobInfo{}, os.ErrNotExist
+		}
+		return JobInfo{}, fmt.Errorf("could not query task %s", label)
 	}
 	return JobInfo{Label: label, Name: NameForLabel(label), Loaded: true, Paused: Current().Paused(label)}, nil
 }

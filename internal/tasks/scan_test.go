@@ -60,14 +60,14 @@ func TestRecentFileIgnoresArtifacts(t *testing.T) {
 	if err := os.WriteFile(deps, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := recentFile(root, time.Now().AddDate(0, 0, -30)); ok {
+	if last, err := recentFile(root, time.Now().AddDate(0, 0, -30)); err != nil || !last.IsZero() {
 		t.Fatal("files inside node_modules must not mark a project active")
 	}
 }
 
 func TestCargoRegistry(t *testing.T) {
 	home := t.TempDir()
-	dir := filepath.Join(home, ".cargo", "registry", "cache")
+	dir := filepath.Join(home, ".cargo", "registry", "cache", "index-test")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +75,18 @@ func TestCargoRegistry(t *testing.T) {
 	if err := os.WriteFile(crate, []byte("1234567890"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	keep := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, errs := cargoRegistry(home, true); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
 	if _, err := os.Stat(crate); !os.IsNotExist(err) {
 		t.Fatal("crate archive was not removed")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -90,5 +97,15 @@ func TestPresets(t *testing.T) {
 	}
 	if _, ok := PresetByName("nope"); ok {
 		t.Fatal("unknown preset should fail")
+	}
+}
+
+func TestRunReportsMissingRoot(t *testing.T) {
+	report := Run(Options{
+		Root:     filepath.Join(t.TempDir(), "missing"),
+		Selected: map[string]bool{"node": true},
+	})
+	if len(report.Errors) == 0 {
+		t.Fatal("missing root was reported as success")
 	}
 }
