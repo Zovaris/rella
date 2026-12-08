@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,12 +72,13 @@ Usage:
   rella configure                      interactive form for one job
   rella edit [--job] [flags]           edit a job and reinstall it in one step
   rella run [--apply|--dry-run] [--job]
-                                       run cleanup; config decides dry-run by default
+                                       run a job; config decides dry-run by default
   rella status [--json] [--job]        schedule summary and last run
   rella doctor [--fix]                 check config, scheduler, binary and tools
   rella jobs                           list scheduled jobs and their state
   rella jobs manage                    interactive menu: add, edit, remove, pause
-  rella jobs add <name> [flags]        add a job; no flags opens the form
+  rella jobs add <name> [flags] [-- program arg ...]
+                                       add a job; no flags opens the form
   rella jobs edit <name> [flags]       edit a job; no flags opens the form
   rella jobs rm <name>                 remove a job from config and scheduler
   rella jobs apply [--file F|-] [--prune] [--no-install] [--json]
@@ -113,7 +116,7 @@ func runCmd(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.Path(), "config file")
 	jobName := fs.String("job", "", "job to run")
-	apply := fs.Bool("apply", false, "override dry_run and delete")
+	apply := fs.Bool("apply", false, "override dry_run and execute")
 	dryRun := fs.Bool("dry-run", false, "override dry_run and only report")
 	trigger := fs.String("trigger", "manual", "who started the run")
 	if ok, code := parsed(fs.Parse(args)); !ok {
@@ -129,7 +132,7 @@ func runCmd(args []string) int {
 		fmt.Printf("rella: unknown job %q\n", *jobName)
 		return 2
 	}
-	doApply := !cfg.DryRun
+	doApply := !job.IsDryRun(cfg)
 	if *apply {
 		doApply = true
 	}
@@ -154,20 +157,31 @@ func runCmd(args []string) int {
 		Tasks:     tasks.SelectedIDs(selected),
 		PID:       os.Getpid(),
 	}
+	if len(job.Command) > 0 {
+		rec.Program = job.Command[0]
+	}
 	if err := state.Write(rec); err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
 
-	home, _ := os.UserHomeDir()
-	rep := tasks.Run(tasks.Options{
-		Root:          cfg.Root,
-		Home:          home,
-		Selected:      selected,
-		OlderThanDays: cfg.OlderThanDays,
-		ModCache:      cfg.ModCache,
-		Apply:         doApply,
-	})
+	var rep tasks.Report
+	if len(job.Command) > 0 {
+		if err := runCommand(job.Command, doApply); err != nil {
+			fmt.Fprintln(os.Stderr, "rella:", err)
+			rep.Errors = []string{err.Error()}
+		}
+	} else {
+		home, _ := os.UserHomeDir()
+		rep = tasks.Run(tasks.Options{
+			Root:          cfg.Root,
+			Home:          home,
+			Selected:      selected,
+			OlderThanDays: cfg.OlderThanDays,
+			ModCache:      cfg.ModCache,
+			Apply:         doApply,
+		})
+	}
 	rec.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	rec.Status = "success"
 	if len(rep.Errors) > 0 {
@@ -187,6 +201,24 @@ func runCmd(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func runCommand(argv []string, apply bool) error {
+	if !apply {
+		fmt.Printf("[dry-run] would run %q\n", argv[0])
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("find command working directory: %w", err)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = home
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("run %q: %w", argv[0], err)
+	}
+	return nil
 }
 
 func configureCmd(args []string) int {
@@ -212,7 +244,7 @@ func configureCmd(args []string) int {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	if *preset == "" && *kind == "" {
+	if !hasJobChanges(fs) {
 		if err := ui.Configure(*cfgPath, cfg, *jobName); err != nil {
 			if ui.Aborted(err) {
 				return 0
@@ -235,6 +267,7 @@ func configureCmd(args []string) int {
 			return 2
 		}
 		job.Tasks = p.Tasks
+		job.Command, job.DryRun = nil, nil
 	}
 	if *kind != "" {
 		job.Schedule.Kind = *kind
@@ -260,12 +293,7 @@ func configureCmd(args []string) int {
 	if *older >= 0 {
 		cfg.OlderThanDays = *older
 	}
-	if *apply {
-		cfg.DryRun = false
-	}
-	if *dryRun {
-		cfg.DryRun = true
-	}
+	setRunMode(&cfg, &job, *apply, *dryRun)
 	cfg.UpsertJob(job)
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		fmt.Println("rella:", err)
@@ -309,20 +337,12 @@ func editCmd(args []string) int {
 		*jobName = positional[0]
 	}
 
-	changes := 0
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "config", "job", "no-install":
-		default:
-			changes++
-		}
-	})
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		fmt.Println("rella:", err)
 		return 1
 	}
-	if changes == 0 {
+	if !hasJobChanges(fs) {
 		if err := ui.Configure(*cfgPath, cfg, *jobName); err != nil {
 			if ui.Aborted(err) {
 				return 0
@@ -355,6 +375,7 @@ func editCmd(args []string) int {
 			return 2
 		}
 		job.Tasks = p.Tasks
+		job.Command, job.DryRun = nil, nil
 	}
 	if *taskList != "" {
 		ids := []string{}
@@ -365,6 +386,7 @@ func editCmd(args []string) int {
 			}
 		}
 		job.Tasks = ids
+		job.Command, job.DryRun = nil, nil
 	}
 	if *kind != "" {
 		job.Schedule.Kind = *kind
@@ -393,12 +415,7 @@ func editCmd(args []string) int {
 	if *older >= 0 {
 		cfg.OlderThanDays = *older
 	}
-	if *apply {
-		cfg.DryRun = false
-	}
-	if *dryRun {
-		cfg.DryRun = true
-	}
+	setRunMode(&cfg, &job, *apply, *dryRun)
 	if job.Name != oldName {
 		if _, exists := cfg.JobByName(job.Name); exists {
 			fmt.Printf("rella: job %q already exists\n", job.Name)
@@ -425,6 +442,29 @@ func editCmd(args []string) int {
 		}
 	}
 	return 0
+}
+
+func hasJobChanges(fs *flag.FlagSet) bool {
+	changed := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "config", "job", "no-install":
+		default:
+			changed = true
+		}
+	})
+	return changed
+}
+
+func setRunMode(cfg *config.Config, job *config.Job, apply, dryRun bool) {
+	if !apply && !dryRun {
+		return
+	}
+	if len(job.Command) > 0 {
+		job.DryRun = &dryRun
+	} else {
+		cfg.DryRun = dryRun
+	}
 }
 
 func jobsFor(cfg config.Config, name string) ([]config.Job, error) {
@@ -768,6 +808,16 @@ func jobsAddCmd(args []string) int {
 	weekday := fs.Int("weekday", 6, "0=Sun ... 6=Sat")
 	day := fs.Int("day", 1, "1-31")
 	every := fs.Int("every", 6, "interval in hours for custom")
+	apply := fs.Bool("apply", false, "enable scheduled command execution")
+	noInstall := fs.Bool("no-install", false, "save config without installing")
+	var command []string
+	if separator := slices.Index(args, "--"); separator >= 0 {
+		command, args = args[separator+1:], args[:separator]
+		if len(command) == 0 {
+			fmt.Println("rella: expected a program after --")
+			return 2
+		}
+	}
 	flags, positional := splitFlags(fs, args)
 	if ok, code := parsed(fs.Parse(flags)); !ok {
 		return code
@@ -786,19 +836,26 @@ func jobsAddCmd(args []string) int {
 		fmt.Printf("rella: job %q already exists\n", name)
 		return 2
 	}
-	changes := 0
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name != "config" {
-			changes++
-		}
-	})
-	if changes == 0 {
+	presetSet := false
+	fs.Visit(func(f *flag.Flag) { presetSet = presetSet || f.Name == "preset" })
+	if len(command) > 0 && presetSet {
+		fmt.Println("rella: choose --preset or a command after --")
+		return 2
+	}
+	if len(command) == 0 && *apply {
+		fmt.Println("rella: jobs add --apply requires a command after --")
+		return 2
+	}
+	if len(command) == 0 && !hasJobChanges(fs) {
 		if err := ui.NewJobForm(*cfgPath, cfg, name); err != nil {
 			if ui.Aborted(err) {
 				return 0
 			}
 			fmt.Println("rella:", err)
 			return 1
+		}
+		if *noInstall {
+			return 0
 		}
 		cfg, err = config.Load(*cfgPath)
 		if err != nil {
@@ -807,19 +864,22 @@ func jobsAddCmd(args []string) int {
 		}
 		return installAndReport(cfg, *cfgPath)
 	}
-	p, ok := tasks.PresetByName(*preset)
-	if !ok {
-		fmt.Printf("rella: unknown preset %q\n", *preset)
-		return 2
-	}
 	job := config.Job{
-		Name:  name,
-		Tasks: p.Tasks,
+		Name: name, Command: command,
 		Schedule: config.Schedule{
 			Kind: *kind, Hour: *hour, Minute: *minute, Weekday: *weekday,
 			Day: *day, IntervalHours: *every,
 		},
 	}
+	if len(command) == 0 {
+		p, ok := tasks.PresetByName(*preset)
+		if !ok {
+			fmt.Printf("rella: unknown preset %q\n", *preset)
+			return 2
+		}
+		job.Tasks = p.Tasks
+	}
+	setRunMode(&cfg, &job, *apply, false)
 	if err := job.Validate(); err != nil {
 		fmt.Println("rella:", err)
 		return 2
@@ -833,6 +893,10 @@ func jobsAddCmd(args []string) int {
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		fmt.Println("rella:", err)
 		return 1
+	}
+	if *noInstall {
+		fmt.Printf("Saved job %s; run 'rella install' to schedule it\n", name)
+		return 0
 	}
 	binary, err := schedule.BinaryPath()
 	if err == nil {

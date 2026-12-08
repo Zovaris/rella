@@ -26,6 +26,8 @@ type applyInput struct {
 type applyJob struct {
 	Name     string         `json:"name"`
 	Tasks    []string       `json:"tasks"`
+	Command  []string       `json:"command"`
+	DryRun   *bool          `json:"dry_run"`
 	Schedule *applySchedule `json:"schedule"`
 }
 
@@ -114,7 +116,7 @@ func parseApply(data []byte, base config.Config, prune bool) (config.Config, []s
 				schedule.IntervalHours = *item.Schedule.IntervalHours
 			}
 		}
-		job := config.Job{Name: item.Name, Tasks: item.Tasks, Schedule: schedule}
+		job := config.Job{Name: item.Name, Tasks: item.Tasks, Schedule: schedule, Command: item.Command, DryRun: item.DryRun}
 		if err := job.Validate(); err != nil {
 			return base, nil, fmt.Errorf("job %q: %w", item.Name, err)
 		}

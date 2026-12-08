@@ -17,6 +17,7 @@ type jobView struct {
 	Runs       string     `json:"runs,omitempty"`
 	Next       string     `json:"next,omitempty"`
 	NextIn     string     `json:"next_in"`
+	Command    []string   `json:"command,omitempty"`
 	Tasks      []string   `json:"tasks,omitempty"`
 	LastRun    *state.Run `json:"last_run,omitempty"`
 	Binary     string     `json:"binary,omitempty"`
@@ -68,6 +69,7 @@ func buildJobs(cfgPath string) ([]jobView, error) {
 		if cfgErr == nil {
 			if job, ok := cfg.JobByName(info.Name); ok {
 				view.Tasks = job.Tasks
+				view.Command = job.Command
 				view.Runs = schedule.Describe(job.Schedule)
 				if !info.Paused {
 					base := time.Now()

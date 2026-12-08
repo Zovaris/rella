@@ -33,6 +33,7 @@ type statusView struct {
 	OlderThanDays int        `json:"older_than_days"`
 	Mode          string     `json:"mode"`
 	ModCache      bool       `json:"modcache"`
+	Command       []string   `json:"command,omitempty"`
 	Tasks         []string   `json:"tasks"`
 	Error         string     `json:"error,omitempty"`
 }
@@ -62,10 +63,14 @@ func buildStatus(cfgPath, jobName string) statusView {
 	view.Job = job.Name
 	view.Label = label
 	view.Tasks = job.Tasks
+	view.Command = job.Command
 	view.Root = shortPath(cfg.Root)
 	view.OlderThanDays = cfg.OlderThanDays
 	view.Mode = "live cleanup"
-	if cfg.DryRun {
+	if len(job.Command) > 0 {
+		view.Mode = "execute command"
+	}
+	if job.IsDryRun(cfg) {
 		view.Mode = "dry-run"
 	}
 	view.ModCache = cfg.ModCache
@@ -160,6 +165,9 @@ func Status(cfgPath, jobName string, asJSON bool) int {
 		}
 		fmt.Printf("  %-12s %s · %s · %s\n", "Last run", end.Format(time.RFC3339), r.Status, Relative(end))
 		detail := fmt.Sprintf("tasks %s · freed %s", strings.Join(r.Tasks, ", "), Bytes(r.FreedBytes))
+		if r.Program != "" {
+			detail = fmt.Sprintf("program %q", r.Program)
+		}
 		if r.Job != "" {
 			detail += " · job " + r.Job
 		}
@@ -177,7 +185,11 @@ func Status(cfgPath, jobName string, asJSON bool) int {
 
 	fmt.Printf("  %-12s %s\n", "Config", view.Config)
 	fmt.Printf("  %-12s %s\n", "Binary", shortPath(view.Binary))
-	fmt.Printf("  %-12s root %s · idle %dd · %s\n", "Scope", view.Root, view.OlderThanDays, view.Mode)
+	if len(view.Command) > 0 {
+		fmt.Printf("  %-12s %q · %s\n", "Command", view.Command, view.Mode)
+	} else {
+		fmt.Printf("  %-12s root %s · idle %dd · %s\n", "Scope", view.Root, view.OlderThanDays, view.Mode)
+	}
 	if view.Error != "" {
 		fmt.Printf("  %-12s %s\n", "Error", view.Error)
 	}

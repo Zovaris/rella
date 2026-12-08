@@ -18,6 +18,7 @@ type Run struct {
 	Trigger    string   `json:"trigger"`
 	Job        string   `json:"job,omitempty"`
 	FreedBytes int64    `json:"freed_bytes"`
+	Program    string   `json:"program,omitempty"`
 	Tasks      []string `json:"tasks"`
 	Errors     []string `json:"errors"`
 	PID        int      `json:"pid"`
