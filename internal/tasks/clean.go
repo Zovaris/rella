@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,7 @@ func Run(o Options) Report {
 		found, err := collect(o.Root, o.Selected)
 		if err != nil {
 			rep.Errors = append(rep.Errors, "scan: "+err.Error())
+			found = nil
 		}
 		for _, a := range found {
 			project := filepath.Dir(a.path)
@@ -46,7 +48,12 @@ func Run(o Options) Report {
 				fmt.Printf("[node] skip %s (no lockfile)\n", a.path)
 				continue
 			}
-			if last, ok := recentFile(project, cutoff); ok {
+			last, err := recentFile(project, cutoff)
+			if err != nil {
+				rep.Errors = append(rep.Errors, fmt.Sprintf("%s: check activity in %s: %v", a.kind, project, err))
+				continue
+			}
+			if !last.IsZero() {
 				fmt.Printf("[%s] skip %s (active, last change %s ago)\n", a.kind, a.path, age(last))
 				continue
 			}
@@ -88,29 +95,35 @@ func SelectedIDs(selected map[string]bool) []string {
 // cargoRegistry removes downloaded .crate archives; extracted sources stay in place.
 func cargoRegistry(home string, apply bool) (int64, []string) {
 	dir := filepath.Join(home, ".cargo", "registry", "cache")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0, nil
-	}
 	var freed int64
 	var errs []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		info, err := e.Info()
+	if err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			continue
+			if path == dir && os.IsNotExist(err) {
+				return nil
+			}
+			errs = append(errs, "rust: "+err.Error())
+			return nil
 		}
-		path := filepath.Join(dir, e.Name())
+		if !entry.Type().IsRegular() || filepath.Ext(path) != ".crate" {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			errs = append(errs, "rust: "+err.Error())
+			return nil
+		}
 		if apply {
 			if err := os.Remove(path); err != nil {
 				fmt.Printf("[rust] ERROR %s: %v\n", path, err)
 				errs = append(errs, "rust: "+err.Error())
-				continue
+				return nil
 			}
 		}
 		freed += info.Size()
+		return nil
+	}); err != nil {
+		errs = append(errs, "rust: "+err.Error())
 	}
 	if freed > 0 {
 		suffix := " [dry-run]"

@@ -31,7 +31,13 @@ type artifact struct {
 func collect(root string, selected map[string]bool) ([]artifact, error) {
 	var found []artifact
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
+		if err != nil {
+			return err
+		}
+		if path == root && !d.IsDir() {
+			return fmt.Errorf("%s is not a directory", root)
+		}
+		if !d.IsDir() {
 			return nil
 		}
 		switch d.Name() {
@@ -55,11 +61,11 @@ func collect(root string, selected map[string]bool) ([]artifact, error) {
 }
 
 // recentFile reports the newest source mtime inside a project, ignoring artifacts.
-func recentFile(project string, cutoff time.Time) (time.Time, bool) {
+func recentFile(project string, cutoff time.Time) (time.Time, error) {
 	var newest time.Time
-	filepath.WalkDir(project, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(project, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if path != project && d.IsDir() && (artifactDirs[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
 			return fs.SkipDir
@@ -69,14 +75,14 @@ func recentFile(project string, cutoff time.Time) (time.Time, bool) {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return nil
+			return err
 		}
 		if info.ModTime().After(cutoff) && info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
 		return nil
 	})
-	return newest, !newest.IsZero()
+	return newest, err
 }
 
 func hasLockfile(project string) bool {
