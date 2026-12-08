@@ -43,7 +43,6 @@ type applyJobResult struct {
 	Label  string `json:"label"`
 	Runs   string `json:"runs"`
 	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
 }
 
 type applyResult struct {
@@ -57,7 +56,6 @@ type applyResult struct {
 	Jobs          []applyJobResult `json:"jobs"`
 	Removed       []string         `json:"removed,omitempty"`
 	Uninstalled   []string         `json:"uninstalled,omitempty"`
-	Errors        []string         `json:"errors,omitempty"`
 }
 
 func parseApply(data []byte, base config.Config, prune bool) (config.Config, []string, error) {
@@ -179,55 +177,31 @@ func ApplyJobs(cfgPath string, data []byte, prune, noInstall, asJSON bool) int {
 		Removed:       removed,
 		Jobs:          []applyJobResult{},
 	}
-	uninstalled := []string{}
+	save := func() error { return config.Save(cfgPath, next) }
+	status := "saved"
 	if noInstall {
-		for _, job := range next.Jobs {
-			result.Jobs = append(result.Jobs, applyJobResult{
-				Name:   job.Name,
-				Label:  schedule.LabelFor(job.Name),
-				Runs:   schedule.Describe(job.Schedule),
-				Status: "saved",
-			})
+		if err := save(); err != nil {
+			return ApplyFailure(asJSON, fmt.Errorf("save config: %w", err))
 		}
 	} else {
-		for _, job := range next.Jobs {
-			entry := applyJobResult{
-				Name:   job.Name,
-				Label:  schedule.LabelFor(job.Name),
-				Runs:   schedule.Describe(job.Schedule),
-				Status: "installed",
-			}
-			if err := sched.Install(schedule.NewSpec(job, binary, absCfg)); err != nil {
-				entry.Status = "failed"
-				entry.Error = err.Error()
-				result.OK = false
-				result.Errors = append(result.Errors, fmt.Sprintf("install %s: %v", job.Name, err))
-			}
-			result.Jobs = append(result.Jobs, entry)
+		if err := schedule.SyncJobs(sched, absCfg, binary, base, next.Jobs, removed, save); err != nil {
+			return ApplyFailure(asJSON, err)
 		}
-		for _, name := range removed {
-			if err := sched.Uninstall(schedule.LabelFor(name)); err != nil {
-				result.OK = false
-				result.Errors = append(result.Errors, fmt.Sprintf("uninstall %s: %v", name, err))
-			} else {
-				uninstalled = append(uninstalled, name)
-			}
-		}
+		status = "installed"
+		result.Uninstalled = removed
 	}
-	result.Uninstalled = uninstalled
-
-	if !result.OK {
-		result.Errors = append(result.Errors, "config was not saved; run 'rella doctor --fix' to reconcile the scheduler")
-	} else if err := config.Save(cfgPath, next); err != nil {
-		return ApplyFailure(asJSON, fmt.Errorf("save config: %w", err))
+	for _, job := range next.Jobs {
+		result.Jobs = append(result.Jobs, applyJobResult{
+			Name:   job.Name,
+			Label:  schedule.LabelFor(job.Name),
+			Runs:   schedule.Describe(job.Schedule),
+			Status: status,
+		})
 	}
 
 	if asJSON {
 		if err := printJSON(result); err != nil {
 			fmt.Println("rella:", err)
-			return 1
-		}
-		if !result.OK {
 			return 1
 		}
 		return 0
@@ -240,9 +214,6 @@ func ApplyJobs(cfgPath string, data []byte, prune, noInstall, asJSON bool) int {
 	fmt.Printf("Applied %d job(s) with %s\n", len(result.Jobs), result.Scheduler)
 	for _, entry := range result.Jobs {
 		fmt.Printf("  %-16s %-28s %-24s %s\n", entry.Name, entry.Label, entry.Runs, entry.Status)
-		if entry.Error != "" {
-			fmt.Printf("    %s\n", entry.Error)
-		}
 	}
 	if len(removed) > 0 {
 		if noInstall {
@@ -252,12 +223,6 @@ func ApplyJobs(cfgPath string, data []byte, prune, noInstall, asJSON bool) int {
 		}
 	}
 	fmt.Printf("Config %s · root %s · idle %dd · %s\n", result.Config, result.Root, result.OlderThanDays, mode)
-	for _, e := range result.Errors {
-		fmt.Printf("  error: %s\n", e)
-	}
-	if !result.OK {
-		return 1
-	}
 	return 0
 }
 

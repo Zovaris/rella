@@ -161,8 +161,8 @@ func (linuxScheduler) Installed(label string) bool {
 }
 
 func (linuxScheduler) Inspect(label string) (JobInfo, error) {
-	if !Current().Installed(label) {
-		return JobInfo{}, os.ErrNotExist
+	if _, err := os.Stat(filepath.Join(systemdDir(), label+".timer")); err != nil {
+		return JobInfo{}, err
 	}
 	return inspectUnit(label), nil
 }

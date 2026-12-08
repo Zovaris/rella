@@ -131,11 +131,12 @@ func manageRemove(cfgPath string, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	base := next
+	next.Jobs = append([]config.Job(nil), base.Jobs...)
 	next.RemoveJob(name)
-	if err := config.Save(cfgPath, next); err != nil {
-		return err
-	}
-	if err := schedule.Current().Uninstall(schedule.LabelFor(name)); err != nil {
+	if err := schedule.SyncJobs(schedule.Current(), cfgPath, "", base, nil, []string{name}, func() error {
+		return config.Save(cfgPath, next)
+	}); err != nil {
 		return err
 	}
 	fmt.Printf("Removed job %s\n", name)

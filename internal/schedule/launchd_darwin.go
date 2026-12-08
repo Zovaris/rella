@@ -117,8 +117,8 @@ func (macScheduler) Installed(label string) bool {
 }
 
 func (macScheduler) Inspect(label string) (JobInfo, error) {
-	if !Current().Installed(label) {
-		return JobInfo{}, os.ErrNotExist
+	if _, err := os.Stat(plistPath(label)); err != nil {
+		return JobInfo{}, err
 	}
 	return inspectPlist(plistPath(label), disabledLabels()), nil
 }
