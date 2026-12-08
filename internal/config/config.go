@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 
@@ -56,16 +57,35 @@ func (s Schedule) Validate() error {
 // Job is one independently scheduled set of cleanup tasks.
 type Job struct {
 	Name     string   `toml:"name"`
-	Tasks    []string `toml:"tasks"`
+	Tasks    []string `toml:"tasks,omitempty"`
 	Schedule Schedule `toml:"schedule"`
+	Command  []string `toml:"command,omitempty"`
+	DryRun   *bool    `toml:"dry_run,omitempty"`
 }
 
 func (j Job) Validate() error {
 	if !ValidJobName(j.Name) {
 		return fmt.Errorf("name must be 1-32 lowercase letters, digits, '-' or '_' and start with a letter or digit")
 	}
-	if len(j.Tasks) == 0 {
-		return fmt.Errorf("at least one task is required")
+	if len(j.Command) > 0 {
+		if len(j.Tasks) > 0 {
+			return fmt.Errorf("choose cleanup tasks or a command")
+		}
+		if strings.TrimSpace(j.Command[0]) == "" {
+			return fmt.Errorf("command requires a program")
+		}
+		for _, arg := range j.Command {
+			if strings.ContainsRune(arg, 0) {
+				return fmt.Errorf("command arguments cannot contain NUL")
+			}
+		}
+	} else {
+		if len(j.Tasks) == 0 {
+			return fmt.Errorf("at least one task or a command is required")
+		}
+		if j.DryRun != nil {
+			return fmt.Errorf("job dry_run is only supported for command jobs")
+		}
 	}
 	for _, id := range j.Tasks {
 		if !tasks.IsKnown(id) {
@@ -73,6 +93,13 @@ func (j Job) Validate() error {
 		}
 	}
 	return j.Schedule.Validate()
+}
+
+func (j Job) IsDryRun(cfg Config) bool {
+	if len(j.Command) == 0 {
+		return cfg.DryRun
+	}
+	return j.DryRun == nil || *j.DryRun
 }
 
 type Config struct {

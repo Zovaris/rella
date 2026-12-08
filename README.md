@@ -58,7 +58,7 @@ rella jobs manage          # interactive menu for jobs
 rella history              # recent runs and their results
 ```
 
-The form shows the last run first. Choose `rust` and you only choose when it runs; choose `custom` to pick tasks yourself. Press `Esc` or `Ctrl+C` to leave the form without saving.
+The wizard asks what the job should do, when it should run, and whether to preview or execute. It shows only the fields for the selected action and schedule. Press `Shift+Tab` to go back or `Esc` to leave without saving.
 
 ```bash
 rella configure --preset rust --schedule weekly --weekday 6 --hour 3 --apply
@@ -66,6 +66,20 @@ rella configure --schedule custom --every 6
 ```
 
 Non-interactive configuration writes the same TOML file and skips the form.
+
+## Custom commands
+
+Run `rella jobs add <name>` and select **Run my own command**. Enter the executable name or absolute path, then enter one argument per line. For example, enter `brew` as the program and `update` as its argument. Choose a daily schedule and **Execute on schedule** to enable it.
+
+The equivalent non-interactive command is:
+
+```bash
+rella jobs add brew-update --schedule daily --hour 9 --apply -- brew update
+```
+
+Command jobs start in preview mode by default. `--apply` enables execution for that job and leaves the shared cleanup mode alone. Use `rella run --job <name> --dry-run` to preview a run. Rella passes arguments directly to the executable, uses the user's home directory as the working directory, and records the result and command output in the usual history and logs. Use an absolute executable path if the scheduler's PATH cannot find it.
+
+In TOML and `jobs apply` JSON, define `command` as an array containing the executable followed by its arguments. Use `dry_run = false` in TOML or `"dry_run": false` in that job's JSON object to enable execution.
 
 ## Scheduling
 
@@ -96,12 +110,12 @@ A preset seeds the `tasks` list; the config stores only the resulting list, so e
 |---|---|
 | `rella configure [--job]` | Interactive preset, task and schedule form |
 | `rella edit [--job] [flags]` | Edit a job and reinstall it in one step |
-| `rella run [--apply\|--dry-run] [--job]` | Run cleanup; the config decides whether files are deleted |
+| `rella run [--apply\|--dry-run] [--job]` | Run a job; the config decides whether it executes |
 | `rella status [--json] [--job]` | Schedule summary: trigger, countdown to the next run, last result and details |
 | `rella doctor [--fix]` | Check binary, config, state, scheduler, jobs and cleanup tools; `--fix` reinstalls stale jobs |
 | `rella jobs` | List rella jobs with state, trigger, countdown and last result |
 | `rella jobs manage` | Interactive menu: add, edit, remove, pause, resume and list jobs |
-| `rella jobs add <name> [flags]` | Add a named job and schedule it; with no flags it opens the form |
+| `rella jobs add <name> [flags] [-- program args…]` | Add a named job and schedule it; with no flags it opens the form |
 | `rella jobs edit <name> [flags]` | Edit a named job (`rella jobs edit <name> --hour 10`); with no flags it opens the form |
 | `rella jobs rm <name>` | Remove a named job from the config and from the scheduler |
 | `rella jobs apply [--file F\|-] [--prune] [--no-install] [--json]` | Apply a JSON job definition, save and reinstall in one call |

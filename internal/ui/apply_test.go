@@ -35,6 +35,19 @@ func TestParseApplyUsesDefaultsForOmittedFields(t *testing.T) {
 	}
 }
 
+func TestParseApplyCommandRunModeIsPerJob(t *testing.T) {
+	base := config.Default()
+	data := []byte(`{"jobs":[{"name":"example","command":["printf","hello world"],"dry_run":false}]}`)
+	next, _, err := parseApply(data, base, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, ok := next.JobByName("example")
+	if !ok || job.IsDryRun(next) || !next.DryRun || !reflect.DeepEqual(job.Command, []string{"printf", "hello world"}) {
+		t.Fatalf("unexpected job: %+v", job)
+	}
+}
+
 func TestParseApplyPrune(t *testing.T) {
 	base := config.Default()
 	base.UpsertJob(config.Job{Name: "extra", Tasks: []string{"go"}, Schedule: config.DefaultSchedule()})
@@ -57,6 +70,8 @@ func TestParseApplyRejectsInvalidInput(t *testing.T) {
 		`{"jobs":[]}`,
 		`{"jobs":[{"name":"Bad Name","tasks":["go"]}]}`,
 		`{"jobs":[{"name":"a","tasks":["unknown-task"]}]}`,
+		`{"jobs":[{"name":"a","tasks":["go"],"command":["printf"]}]}`,
+		`{"jobs":[{"name":"a","command":[""]}]}`,
 		`{"jobs":[{"name":"a","tasks":["go"]},{"name":"a","tasks":["go"]}]}`,
 		`{"unknown":true,"jobs":[{"name":"a","tasks":["go"]}]}`,
 		`{"jobs":[{"name":"a","tasks":["go"]}]} trailing`,
